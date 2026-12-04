@@ -481,6 +481,41 @@ export function detachToolResultHandles(messages = []) {
   });
 }
 
+/** Observation only: never retain a usage object or its exception text. */
+export async function compactUsage($) {
+  try {
+    const usage = await $.session.usage();
+    const tokens = usage?.context?.tokens;
+    return typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0
+      ? { tokens, unavailable: null }
+      : { tokens: null, unavailable: 'context-tokens-invalid' };
+  } catch {
+    // No feature detection: the host validator requires literal noun calls.
+    return { tokens: null, unavailable: 'usage-threw' };
+  }
+}
+
+/** Counts only payload sizes; handles and dialogue never enter the ledger. */
+export function compactMessageChars(messages) {
+  try {
+    return messages.reduce((sum, m) => {
+      let chars = (typeof m.text === 'string' ? m.text.length : 0)
+        + (typeof m.content === 'string' ? m.content.length : 0);
+      for (const call of m.tool_calls ?? []) chars += call.function?.arguments?.length ?? 0;
+      for (const call of m.toolUses ?? []) chars += JSON.stringify(call.input)?.length ?? 0;
+      for (const result of m.toolResults ?? []) chars += result.text?.length ?? 0;
+      return sum + chars;
+    }, 0);
+  } catch {
+    return null;
+  }
+}
+
+async function compactLedger($, line, measurement, outcome) {
+  measurement.outcome = outcome;
+  await appendLedger($, `${line}, measurement=${JSON.stringify(measurement)}`);
+}
+
 /** @type {import('claude-code').Register} */
 export const register = (on, options = {}) => {
   let compacting = false;
@@ -488,6 +523,8 @@ export const register = (on, options = {}) => {
   // Per process: a resumed session starts unmeasured and gets a Jev pass first.
   let jevResidual = null;
   let measureNext = false;
+  let pendingMeasurement = null;
+  let measurementId = 0;
 
   // Heartbeat: one line proves the module registered in this session, so a
   // missing compact line means the event never arrived — not that the hook is
@@ -518,6 +555,13 @@ export const register = (on, options = {}) => {
   // `return next(e)` stays un-awaited below, so a rejection from the host's own
   // compaction is not caught here and the built-in never runs twice.
   on('session.compact', async ($, e, next) => {
+    const measurement = {
+      hook: 'compact-hook', version: 1, event: 'session.compact', id: ++measurementId,
+      tokensBefore: null, beforeUnavailable: 'not-measured', beforeSource: 'session.compact',
+      tokensAfter: null, afterUnavailable: 'awaiting-turn.complete', afterSource: 'turn.complete',
+      messageCharsBefore: null, messageCharsAfter: null,
+      messageCharsAfterUnavailable: 'built-in-result-not-observed',
+    };
     try {
       await hydrate($);
       // Say so when the event arrives and we decline it. Silence here is
@@ -528,8 +572,17 @@ export const register = (on, options = {}) => {
         await appendLedger($, `jev-compact: session.compact arrived, not handling it (enabled=${ENABLED}, standDown=${standDown})`);
         return next(e);
       }
+      if (pendingMeasurement) {
+        pendingMeasurement.afterUnavailable = 'superseded-before-turn.complete';
+        await compactLedger($, 'jev-compact: measurement unavailable', pendingMeasurement, pendingMeasurement.outcome);
+      }
+      const usage = await compactUsage($);
+      measurement.tokensBefore = usage.tokens;
+      measurement.beforeUnavailable = usage.unavailable;
+      pendingMeasurement = measurement;
+      measurement.messageCharsBefore = compactMessageChars(e?.messages ?? []);
       if (resetDue(jevResidual)) {
-        await appendLedger($, `jev-compact: reset via built-in (last jev pass left ${jevResidual} tokens > ${CONFIG.resetAbove}), trigger=${e?.trigger ?? '?'}`);
+        await compactLedger($, `jev-compact: reset via built-in (last jev pass left ${jevResidual} tokens > ${CONFIG.resetAbove}), trigger=${e?.trigger ?? '?'}`, measurement, 'reset');
         jevResidual = null;
         measureNext = false;
         return next(e);
@@ -546,7 +599,7 @@ export const register = (on, options = {}) => {
       const strictLaya = cascadeMode === 'laya-only';
       const key = strictLaya ? 'laya-only' : await apiKey($, options);
       if (!key) {
-        await appendLedger($, 'jev-compact: no provider key, built-in compaction runs');
+        await compactLedger($, 'jev-compact: no provider key, built-in compaction runs', measurement, 'fallback');
         return next(e);
       }
       const request = userRequestOf(messages);
@@ -564,19 +617,23 @@ export const register = (on, options = {}) => {
         });
       const before = out.charsBefore ?? JSON.stringify(messages).length;
       if (!out.compacted || tooLittleFreed(out.reducedBy, before)) {
-        await appendLedger($, `jev-compact: fell back to built-in (backend=${backend}, reducedBy ${out.reducedBy ?? 0} of ${before} chars, floor ${CONFIG.minReductionChars} / ${CONFIG.minReductionPct}%${out.reason ? `, ${out.reason}` : ''})`);
+        await compactLedger($, `jev-compact: fell back to built-in (backend=${backend}, reducedBy ${out.reducedBy ?? 0} of ${before} chars, floor ${CONFIG.minReductionChars} / ${CONFIG.minReductionPct}%${out.reason ? `, ${out.reason}` : ''})`, measurement, 'fallback');
         return next(e);
       }
       const line = `jev-compact: backend=${backend}, ${before} → ${before - (out.reducedBy ?? 0)} chars, ${out.reducedBy} dropped, ${out.messages.length}/${messages.length} messages, verbatim, trigger=${e?.trigger ?? '?'}`;
       // ponytail: SDK hosts (Happy) turn every ui.log into a visible message; the ledger already has it.
       if (ENV.JEV_UI_LOG === '1') $.ui.log(line);
-      await appendLedger($, line);
+      measurement.messageCharsAfter = compactMessageChars(out.messages);
+      measurement.messageCharsAfterUnavailable = measurement.messageCharsAfter === null ? 'message-chars-invalid' : null;
+      await compactLedger($, line, measurement, 'pass');
       measureNext = true;
       return { messages: detachToolResultHandles(out.messages) };
     } catch (error) {
       jevResidual = null;
       measureNext = false;
-      await appendLedger($, `jev-compact: threw, built-in compaction runs (${error instanceof Error ? error.message : String(error)})`.slice(0, 300));
+      // Exceptions can contain provider payloads or dialogue. Log only the category.
+      pendingMeasurement = measurement;
+      await compactLedger($, 'jev-compact: threw, built-in compaction runs (hook-error)', measurement, 'throw');
       return next(e);
     }
   });
@@ -588,6 +645,16 @@ export const register = (on, options = {}) => {
     if (!ENABLED || standDown || compacting) return next(e);
     try {
       const { context } = await $.session.usage();
+      if (pendingMeasurement) {
+        // First completed turn, not an immediate post-rewrite token count.
+        // Reuse the same sample as the existing reset/trigger logic below.
+        const tokens = context?.tokens;
+        const valid = typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0;
+        pendingMeasurement.tokensAfter = valid ? tokens : null;
+        pendingMeasurement.afterUnavailable = valid ? null : 'context-tokens-invalid';
+        await compactLedger($, 'jev-compact: after compact', pendingMeasurement, pendingMeasurement.outcome);
+        pendingMeasurement = null;
+      }
       if (measureNext && (context?.tokens ?? 0) > 0) {
         jevResidual = context.tokens;
         measureNext = false;
@@ -597,7 +664,12 @@ export const register = (on, options = {}) => {
       compacting = true;
       await $.session.compact();
     } catch (error) {
-      await appendLedger($, `jev-compact: auto-trigger skipped (${error instanceof Error ? error.message : String(error)})`);
+      if (pendingMeasurement) {
+        pendingMeasurement.afterUnavailable = 'usage-threw';
+        await compactLedger($, 'jev-compact: measurement unavailable', pendingMeasurement, pendingMeasurement.outcome);
+        pendingMeasurement = null;
+      }
+      await appendLedger($, 'jev-compact: auto-trigger skipped (usage-or-compact-threw)');
     } finally {
       compacting = false;
     }
