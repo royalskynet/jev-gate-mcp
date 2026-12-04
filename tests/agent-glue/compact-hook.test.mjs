@@ -388,11 +388,13 @@ test('compact-hook: a Jev pass that leaves too much makes the next compaction th
     const turn = () => on['turn.complete'](host, {}, () => null);
 
     assert.notEqual(await compact(), BUILTIN, 'unmeasured: Jev runs');
+    assert.match(Object.values(host.written).join('\n'), /"outcome":"pass"/);
     live = 50000; await turn();
     assert.notEqual(await compact(), BUILTIN, 'Jev left 50k (under 60k): Jev again');
     live = 70000; await turn();
     live = 90000; await turn(); // only the first turn after a pass is the residual
     assert.equal(await compact(), BUILTIN, 'Jev left 70k: built-in resets');
+    assert.match(Object.values(host.written).join('\n'), /"outcome":"reset"/);
     live = 40000; await turn(); // the built-in result is never measured as a Jev residual
     assert.notEqual(await compact(), BUILTIN, 'after the reset: Jev resumes');
 
@@ -517,8 +519,9 @@ test('compact-hook: a throw inside session.compact is ledgered and the built-in 
   const out = await on['session.compact'](host, e, () => { calls++; return BUILTIN; });
   assert.equal(out, BUILTIN);
   assert.equal(calls, 1, 'the built-in must run exactly once');
+  assert.match(Object.values(host.written).join('\n'), /"outcome":"throw"/);
   const ledger = Object.entries(host.written).find(([k]) => k.endsWith('jev-compact.log'))?.[1] ?? '';
-  assert.match(ledger, /jev-compact: threw, built-in compaction runs \(boom\)/);
+  assert.match(ledger, /jev-compact: threw, built-in compaction runs \(hook-error\)/);
 });
 
 test('compact-hook: when the host built-in itself throws, it is not run a second time', async () => {
@@ -546,4 +549,47 @@ test('appendLedger: two lines raised together both land (no lost update)', async
   await Promise.all([appendLedger($, 'line-a'), appendLedger($, 'line-b')]);
   assert.match(file, /line-a/);
   assert.match(file, /line-b/);
+});
+
+test('compact ledger: fallback records real baselines and never usage error contents', async () => {
+  const handlers = {};
+  register((name, fn) => { handlers[name] = fn; }, { apiKey: 'k' });
+  const host = fakeHost();
+  host.fs.read = async (p) => { if (p in host.written) return host.written[p]; throw new Error('ENOENT'); };
+  let tokens = 123456;
+  host.session = { async usage() { return { context: { tokens, percent: 0 } }; } };
+  const messages = [{ role: 'user', text: 'private-dialogue', toolUses: [] }];
+  await handlers['session.compact'](host, { messages, trigger: 'manual' }, () => null);
+  const ledger = () => Object.entries(host.written).find(([k]) => k.endsWith('jev-compact.log'))?.[1] ?? '';
+  assert.match(ledger(), /"outcome":"fallback"/);
+  assert.match(ledger(), /"tokensBefore":123456/);
+  assert.match(ledger(), /"tokensAfter":null/);
+  assert.match(ledger(), /"messageCharsBefore":\d+/);
+  assert.match(ledger(), /"hook":"compact-hook","version":1/);
+  assert.doesNotMatch(ledger(), /private-dialogue/);
+  tokens = 23456;
+  await handlers['turn.complete'](host, {}, () => null);
+  assert.match(ledger(), /"tokensAfter":23456/);
+  assert.match(ledger(), /"afterSource":"turn.complete"/);
+
+  await handlers['session.compact'](host, { messages }, () => null);
+  await handlers['session.compact'](host, { messages }, () => null);
+  assert.match(ledger(), /"afterUnavailable":"superseded-before-turn.complete"/);
+
+  host.session.usage = async () => { throw new Error('private-usage-error'); };
+  await handlers['session.compact'](host, { messages }, () => null);
+  await handlers['turn.complete'](host, {}, () => null);
+  assert.match(ledger(), /"beforeUnavailable":"usage-threw"/);
+  assert.match(ledger(), /"afterUnavailable":"usage-threw"/);
+  assert.doesNotMatch(ledger(), /private-usage-error/);
+});
+
+test('compact usage: rejects missing, nonnumeric and nonfinite baselines', async () => {
+  const { compactUsage, compactMessageChars } = await import('../../agent-glue/claude/compact-hook.mjs');
+  for (const tokens of [undefined, null, 0, -1, '100', NaN, Infinity]) {
+    assert.deepEqual(await compactUsage({ session: { async usage() { return { context: { tokens } }; } } }),
+      { tokens: null, unavailable: 'context-tokens-invalid' });
+  }
+  assert.deepEqual(await compactUsage({}), { tokens: null, unavailable: 'usage-threw' });
+  assert.equal(compactMessageChars([{ text: 'abc', toolUses: [{ input: { a: 1 } }], toolResults: [{ text: 'xy' }], handle: 'never-count-this' }]), 12);
 });
