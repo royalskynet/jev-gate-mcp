@@ -48,7 +48,7 @@ export async function checkFacts({ text, evidence = '', verify, max = 8 } = {}) 
  */
 export function jevVerifier(model, { maxConcurrency = 2, thresholds = { auto: 0.85, review: 0.6 } } = {}) {
   return async (input) => {
-    const { runVerify } = await import('jevwire');
+    const { runVerify } = await import('@brainwires/jevwire');
     return runVerify(model, input, { thresholds, maxConcurrency });
   };
 }

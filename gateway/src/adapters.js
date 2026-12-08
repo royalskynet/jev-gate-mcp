@@ -4,7 +4,7 @@
 // space the conformance suite exercises — valid, missing, foreign, malformed,
 // timeout, rate-limit, upstream failure — with zero provider cost.
 import { spawn as defaultSpawn } from 'node:child_process';
-import { JevDecisionModel } from 'jevwire';
+import { JevDecisionModel } from '@brainwires/jevwire';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -298,6 +298,8 @@ export function makeZenAdapter({ apiKey, baseUrl = 'https://opencode.ai/zen', mo
       // 呼叫端錯不算 Zen 故障（11-06 02:29 jev-laya prune 實例）
       const callerStatus = lastStatus ?? e?.status ?? e?.cause?.status;
       if (callerStatus === 400 || callerStatus === 404 || callerStatus === 409 || callerStatus === 422) throw e;
+      // 12-08: Zen 驗證失敗不一定帶這四個狀態碼（真實回應 error_class=ValidationError 仍被冷卻 5 分鐘），改看錯誤類型。
+      if (e?.name === 'ValidationError' || (e?.body ?? e?.cause?.body)?.error?.type === 'ValidationError') throw e;
       const quota = e?.status === 429 || e?.cause?.status === 429;
       const abuse = (e?.body ?? e?.cause?.body)?.error?.type === 'FreeTierError';
       // Recorded even without a backup: the probe reports when Zen comes back.

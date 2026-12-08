@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
-import { JevDecisionModel } from 'jevwire';
+import { JevDecisionModel } from '@brainwires/jevwire';
 import { ERR, LIMITS } from './core.js';
 import { groupByCrop } from './laya-state.js';
 // --- Laya: local open-weights Jev (quantized int8 checkpoint, local model dir) ---

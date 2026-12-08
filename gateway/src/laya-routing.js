@@ -70,6 +70,27 @@ function shortStandaloneState(state) {
   return !/[\r\n]|不要|別|别|不是|並且|并且|然後|然后|先.*再|剛才|刚才|上述|前面|照.*說|照.*说|刪除|删除|部署|付款|密碼|密码|\b(not|don't|never|then|previous|delete|deploy|password|payment)\b/i.test(text);
 }
 
+// Why each question did not get a local answer, as counts per reason code.
+// Codes are fixed strings, never request content. `model-down` = the local
+// call itself threw (missing model files, load failure, no time left);
+// `local_error` keeps that error's code (e.g. ERR_TIMEOUT).
+const ABSTAIN_ORDER = ['model-down', 'excluded-state', 'model-override', 'unsupported-question',
+  'low-confidence', 'invalid-answer', 'no-match'];
+export function abstainReasons({ questions, localQs, samples, stateOk, modelOverride, localError }) {
+  const counts = {};
+  const add = (r) => { counts[r] = (counts[r] ?? 0) + 1; };
+  for (const id of Object.keys(questions)) {
+    if (!Object.hasOwn(localQs, id)) add(modelOverride ? 'model-override' : stateOk ? 'unsupported-question' : 'excluded-state');
+  }
+  for (const s of samples) {
+    if (s.fallback_reason === 'local-error-or-invalid') add(localError ? 'model-down' : 'invalid-answer');
+    else if (s.fallback_reason) add(s.fallback_reason);
+  }
+  const ranked = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || ABSTAIN_ORDER.indexOf(a) - ABSTAIN_ORDER.indexOf(b));
+  return { reason: ranked[0] ?? 'unknown', reasons: counts,
+    ...(localError ? { local_error: String(localError.code ?? 'error').slice(0, 40) } : {}) };
+}
+
 // Third lane (JEV_LAYA_WHITELIST=live): (caller, question family) pairs that
 // laya-train/scripts/laya-calibrate.py certified on shadow traffic — strict fixed-sequence
 // over thresholds, Clopper–Pearson lower bound ≥ 0.90. It replaces the state
@@ -201,7 +222,8 @@ export function makeLayaRouter({ local, cloud, record = recordRoutingSample, onR
     checkDeadline();
     const caller = opts.caller ?? callerName('gateway', { fromArgv: true });
     const localQs = {}, cloudQs = {}, samples = [], wlFloor = {};
-    const eligible = !opts.model && shortStandaloneState(state);
+    const stateOk = shortStandaloneState(state);
+    const eligible = !opts.model && stateOk;
     const wl = opts.model ? new Map() : whitelist();
     for (const [id, q] of Object.entries(questions)) {
       const floor = LOCAL_TYPES.has(q?.type) ? wl.get(`${caller}\t${family(id)}`) : undefined;
@@ -210,10 +232,9 @@ export function makeLayaRouter({ local, cloud, record = recordRoutingSample, onR
     }
     const shadowQs = shadowQueue && !opts.model
       ? Object.fromEntries(Object.entries(cloudQs).filter(([, q]) => LOCAL_TYPES.has(q?.type))) : {};
-    let localResult;
+    let localResult, error;
     const answers = {};
     if (Object.keys(localQs).length) {
-      let error;
       // The local attempt may never spend the budget the paid fallback needs.
       // Laya costs ~5s per batch of 4 on a compact-sized state, so a 62-question
       // whitelisted request used to burn the whole 15s deadline and the request
@@ -261,6 +282,12 @@ export function makeLayaRouter({ local, cloud, record = recordRoutingSample, onR
           if (remote?.answers?.[id] !== undefined) answers[id] = remote.answers[id];
         }
       }
+    } catch (e) {
+      // laya-only's cloud stub: say why Laya kept nothing, so a 503 can tell a
+      // filtered request from a dead model (issue #6).
+      if (e?.code === 'LAYA_ABSTAIN' && e && typeof e === 'object') e.abstain = abstainReasons({
+        questions, localQs, samples, stateOk, modelOverride: !!opts.model, localError: error });
+      throw e;
     } finally {
       for (const sample of samples) {
         if (sample.fallback_reason && remote?.answers?.[sample.question_id]) {

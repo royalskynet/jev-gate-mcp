@@ -22,7 +22,7 @@ Verifier errors come back as `error`, never as a verdict.
 
 ```js
 import { checkFacts, jevVerifier } from './index.js';
-import { JevDecisionModel } from 'jevwire';
+import { JevDecisionModel } from '@brainwires/jevwire';
 
 const model = new JevDecisionModel({ apiKey: process.env.JEV_API_KEY, baseUrl: process.env.JEV_BASE_URL, model: process.env.JEV_MODEL });
 

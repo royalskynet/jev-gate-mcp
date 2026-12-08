@@ -182,3 +182,19 @@ test('budget 0 disables the budget', () => {
   assert.equal(done().scored, 3);
   assert.equal(done().deferred, 0);
 });
+
+// 12-08: one chiikawa `tap` row has a choice with a single option; the ONNX top-2 node
+// throws on it, and because it never got an answer it was retried (and failed) every night.
+test('a choice with fewer than 2 options is marked unscorable once, never sent to the model, never pending again', () => {
+  const { at, run, widths, corpus } = sandbox();
+  const row = { id: 'tap1', state: { s: 'x' }, question_digest: 'dtap',
+    questions: { tap: { type: 'choice', instructions: '?', criteria: { x: 'only' } } },
+    teacher_answer: { tap: { type: 'choice', choice: 'x' } } };
+  const out = run([JSON.stringify(row), record('ok', 2)], { JEV_LAYA_LABEL_PER_FAMILY: '0' });
+  assert.equal(corpus()[0].unscorable, 'choice with <2 options');
+  assert.equal(corpus()[0].local_answer, undefined, 'a forced answer must not count as a Laya hit');
+  assert.equal(widths().reduce((a, b) => a + b, 0), 2, 'only the real record reached the model');
+  assert.match(out, /pending=1 /);
+  const again = run(fs.readFileSync(at('corpus.jsonl'), 'utf8').trim().split('\n'));
+  assert.match(again, /pending=0 /);
+});

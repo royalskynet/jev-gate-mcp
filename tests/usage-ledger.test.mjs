@@ -29,6 +29,15 @@ test('a usage line carries the counters and none of the content passed with them
   assert.equal(line.status, 429);
 });
 
+test('a reason code is kept only when given', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'jev-usage-')), 'usage.jsonl');
+  logUsage({ caller: 'cascade:x', status: 503, reason: 'excluded-state' }, file);
+  logUsage({ caller: 'cascade:x', status: 200 }, file);
+  const [a, b] = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(a.reason, 'excluded-state');
+  assert.equal('reason' in b, false);
+});
+
 // fix 10668: a bare `node --test` used to append laya-routing fixtures to the
 // live laya-handoff.jsonl as caller cascade:compact — 16 of the 210 "invalid"
 // rows on 10-18 were test runs. Under the test runner the default is off.

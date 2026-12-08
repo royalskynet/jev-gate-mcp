@@ -1,4 +1,4 @@
-import { runVerify } from 'jevwire';
+import { runVerify } from '@brainwires/jevwire';
 import { getStopModel, DEFAULT_CONFIG } from './judge.js';
 import { selectClaims, decisive } from './claims.js';
 

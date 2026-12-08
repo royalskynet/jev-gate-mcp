@@ -82,8 +82,31 @@ export function tailnetBindAllowed({ allowCount, mode, cloudOptIn }) {
 // cloudCallers: when set, only these callers (x-jev-caller's first segment,
 // e.g. 'compact') may reach the cloud judge; every other caller runs laya-only.
 // M2 keeps Jev for compaction and leaves stop-gate/route-judge/effort to Laya.
-export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsage, cacheMax = 2000, cacheTtlMs = 86400000, now = Date.now, allowFrom = null, mode: forcedMode = null, cloudCallers = null }) {
+// Wraps the local Laya adapter so /health can say when it last answered or
+// failed. Same function object for every router, so the shadow queue (keyed by
+// `local`) stays shared.
+export function trackLane(fn, now = Date.now) {
+  let last = null;
+  const at = () => new Date(now()).toISOString();
+  const tracked = async (...args) => {
+    try {
+      const r = await fn(...args);
+      last = { ok: true, at: at() };
+      return r;
+    } catch (e) {
+      last = { ok: false, at: at(), error: String(e?.code ?? 'error').slice(0, 40) };
+      throw e;
+    }
+  };
+  if (fn.release) tracked.release = fn.release;
+  tracked.status = () => (last ? { ...last } : { ok: null, at: null });
+  return tracked;
+}
+
+// laneStatus: () => last local call ({ ok, at, error? }), shown on /health.
+export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsage, cacheMax = 2000, cacheTtlMs = 86400000, now = Date.now, allowFrom = null, mode: forcedMode = null, cloudCallers = null, laneStatus = null }) {
   const cache = new Map();
+  let lastAbstain = null;
   const allowed = allowFrom ? new Set(allowFrom.map(normalizeIp)) : null;
   return createServer(async (req, res) => {
     const started = now();
@@ -95,8 +118,9 @@ export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsag
       res.writeHead(status, { 'content-type': 'application/json', ...headers });
       res.end(JSON.stringify(payload));
     };
-    const logReq = (status, model, usage = { input_tokens: 0, output_tokens: 0 }) => {
-      log({ caller, model, status, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, latency_ms: now() - started });
+    const logReq = (status, model, usage = { input_tokens: 0, output_tokens: 0 }, reason = null) => {
+      log({ caller, model, status, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, latency_ms: now() - started,
+        ...(reason ? { reason } : {}) });
     };
 
     if (allowed && !allowed.has(normalizeIp(req.socket.remoteAddress))) {
@@ -107,7 +131,7 @@ export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsag
 
     const path = req.url.split('?')[0];
     if (req.method === 'GET' && path === '/health') {
-      send(200, { ok: true });
+      send(200, laneStatus ? { ok: true, laya: { last_call: laneStatus(), last_abstain: lastAbstain } } : { ok: true });
       logReq(200, null);
       return;
     }
@@ -167,10 +191,12 @@ export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsag
         logReq(200, r.model ?? null, payload.usage);
       } catch (e) {
         const status = errorStatus(e);
-        send(status, { error: { type: e.code ?? 'upstream' } });
+        const abstain = e?.code === 'LAYA_ABSTAIN' && e.abstain ? e.abstain : null;
+        send(status, { error: { type: e?.code ?? 'upstream', ...(abstain ?? {}) } });
+        if (abstain) lastAbstain = { at: new Date(now()).toISOString(), ...abstain };
         // 'upstream' alone hid an OpenRouter 403 key cap for 3 days (10-27).
-        console.error(`systemone ${status}: ${e?.status ?? e?.cause?.status ?? '-'} ${String(e?.message ?? e).slice(0, 200)}`);
-        logReq(status, null);
+        console.error(`systemone ${status}: ${e?.status ?? e?.cause?.status ?? '-'} ${String(e?.message ?? e).slice(0, 200)}${abstain ? ` reason=${abstain.reason} ${JSON.stringify(abstain.reasons)}` : ''}`);
+        logReq(status, null, undefined, abstain?.reason);
       }
       return;
     }
@@ -180,7 +206,7 @@ export function makeCascadeServer({ cascade, layaOnly, cascadeFor, log = logUsag
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const local = makeLayaAdapter({});
+  const local = trackLane(makeLayaAdapter({}));
   const zenKey = readKey(DEFAULTS.apiKeyFile);
   const beam = zenKey ? makeBeamApiAdapter({ apiKey: zenKey, backup: makeOpencodeCliAdapter({}) }) : makeOpencodeCliAdapter({});
   const zen = zenKey ? makeZenAdapter({ apiKey: zenKey, model: 'jev-1.13-free', backup: beam }) : beam;
@@ -219,7 +245,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // beyond the tailnet.
   const cloudCallers = process.env.JEV_CASCADE_CLOUD_CALLERS
     ? process.env.JEV_CASCADE_CLOUD_CALLERS.split(',').map((s) => s.trim()).filter(Boolean) : null;
-  const server = makeCascadeServer({ cascade, layaOnly, cascadeFor, allowFrom, mode: process.env.JEV_CASCADE_MODE ?? null, cloudCallers });
+  const server = makeCascadeServer({ cascade, layaOnly, cascadeFor, allowFrom, mode: process.env.JEV_CASCADE_MODE ?? null, cloudCallers, laneStatus: local.status });
   const port = process.env.JEV_CASCADE_PORT ?? 8793;
   server.listen(port, host);
 }

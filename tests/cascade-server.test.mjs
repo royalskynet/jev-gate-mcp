@@ -1,6 +1,6 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeCascadeServer, resolveTailnetIps, tailnetBindAllowed } from '../gateway/src/cascade-server.js';
+import { makeCascadeServer, resolveTailnetIps, tailnetBindAllowed, trackLane } from '../gateway/src/cascade-server.js';
 
 describe('cascade-server', () => {
   let server;
@@ -86,6 +86,34 @@ describe('cascade-server', () => {
     const res = await post(body, { 'x-jev-mode': 'laya-only' });
     assert.equal(res.status, 503);
     assert.deepEqual(await res.json(), { error: { type: 'LAYA_ABSTAIN' } });
+  });
+
+  // issue #6: the reason code reaches the caller, the usage line and /health.
+  test('LAYA_ABSTAIN with a reason passes it to the body, the log and /health', async () => {
+    const abstain = { reason: 'excluded-state', reasons: { 'excluded-state': 1 } };
+    await start({
+      serverOpts: { laneStatus: () => ({ ok: false, at: 't', error: 'ERR_TIMEOUT' }), now: () => 0 },
+      layaOnlyImpl: async () => { const e = new Error('abstain'); e.code = 'LAYA_ABSTAIN'; e.abstain = abstain; throw e; },
+    });
+    const res = await post({ state: { question: 'q' }, questions: { q1: { type: 'noul' } } }, { 'x-jev-mode': 'laya-only' });
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: { type: 'LAYA_ABSTAIN', ...abstain } });
+    assert.equal(logs[0].reason, 'excluded-state');
+    const health = await (await fetch(`${baseUrl}/health`)).json();
+    assert.deepEqual(health, { ok: true, laya: {
+      last_call: { ok: false, at: 't', error: 'ERR_TIMEOUT' },
+      last_abstain: { at: new Date(0).toISOString(), ...abstain } } });
+  });
+
+  test('trackLane remembers the last local call without changing its result', async () => {
+    let fail = false;
+    const lane = trackLane(async () => { if (fail) { const e = new Error('x'); e.code = 'ERR_TIMEOUT'; throw e; } return 42; }, () => 0);
+    assert.deepEqual(lane.status(), { ok: null, at: null });
+    assert.equal(await lane(), 42);
+    assert.deepEqual(lane.status(), { ok: true, at: new Date(0).toISOString() });
+    fail = true;
+    await assert.rejects(lane(), { code: 'ERR_TIMEOUT' });
+    assert.deepEqual(lane.status(), { ok: false, at: new Date(0).toISOString(), error: 'ERR_TIMEOUT' });
   });
 
   test('JEV_BUDGET_EXCEEDED maps to 402', async () => {

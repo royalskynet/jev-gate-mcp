@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getStopModel, DEFAULT_CONFIG } from '../plugin/lib/judge.js';
 
 // The Stop gate is the busiest Jev caller (~150/day) and used to bypass the
@@ -15,7 +18,10 @@ test('stop gate tags cascade requests and falls back to direct Jev when the daem
     if (url.startsWith('http://127.0.0.1:8793') && !daemonUp) throw new TypeError('fetch failed');
     return new Response(JSON.stringify({ error: { type: 'stub' } }), { status: 400 });
   };
-  const cfg = { ...DEFAULT_CONFIG, stopCascadeUrl: 'http://127.0.0.1:8793/', zenStatusFile: '/nonexistent' };
+  const dir = mkdtempSync(join(tmpdir(), 'jev-stop-cascade-test-'));
+  const apiKeyFile = join(dir, 'OPENROUTER_API_KEY.txt');
+  writeFileSync(apiKeyFile, 'sk-test-only');
+  const cfg = { ...DEFAULT_CONFIG, stopCascadeUrl: 'http://127.0.0.1:8793/', zenStatusFile: '/nonexistent', apiKeyFile, backupKeyFile: '/nonexistent' };
   const model = getStopModel(cfg, fetchImpl);
   const ask = () => model.choice('state', { instructions: 'x', criteria: { a: 'a', b: 'b' } }).catch(() => null);
 

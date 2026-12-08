@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { promises as fsP } from 'node:fs';
 import { dirname } from 'node:path';
-import { runNextStep } from 'jevwire';
+import { runNextStep } from '@brainwires/jevwire';
 import { getModel, DEFAULT_CONFIG } from './judge.js';
 import { judgeClaims, runConfig } from './claimcheck.js';
 

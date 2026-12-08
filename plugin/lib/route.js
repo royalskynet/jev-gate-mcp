@@ -1,4 +1,4 @@
-import { JevDecisionModel } from 'jevwire';
+import { JevDecisionModel } from '@brainwires/jevwire';
 import { getModel, DEFAULT_CONFIG } from './judge.js';
 
 /**

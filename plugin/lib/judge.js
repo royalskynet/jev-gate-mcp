@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { JevDecisionModel } from 'jevwire';
+import { JevDecisionModel } from '@brainwires/jevwire';
 
 const RAW_CONFIG = (await import('../config.default.json', { with: { type: 'json' } })).default;
 // ponytail: static import path keeps config colocated; replace with a real config loader if a CLI override is ever wanted.

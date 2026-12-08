@@ -13,7 +13,7 @@ const text = (v) => (v == null ? null : String(v).slice(0, 80));
 const count = (v) => (Number.isFinite(v) ? v : null);
 
 /** The allowlisted record; anything else passed in is dropped. */
-export function usageRecord({ caller, model, status, input_tokens, output_tokens, latency_ms } = {}, ts = new Date().toISOString()) {
+export function usageRecord({ caller, model, status, input_tokens, output_tokens, latency_ms, reason } = {}, ts = new Date().toISOString()) {
   return {
     ts,
     caller: text(caller) ?? 'unknown',
@@ -22,6 +22,8 @@ export function usageRecord({ caller, model, status, input_tokens, output_tokens
     input_tokens: count(input_tokens),
     output_tokens: count(output_tokens),
     latency_ms: count(latency_ms),
+    // Why a request got no answer (cascade LAYA_ABSTAIN reason code); only set when known.
+    ...(reason ? { reason: text(reason) } : {}),
   };
 }
 

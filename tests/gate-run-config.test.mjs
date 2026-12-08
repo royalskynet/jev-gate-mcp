@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mapWithConcurrency } from 'jevwire';
+import { mapWithConcurrency } from '@brainwires/jevwire';
 import { runConfig } from '../plugin/lib/gate.js';
 
 // Regression: for the first three weeks every Stop-gate observation in

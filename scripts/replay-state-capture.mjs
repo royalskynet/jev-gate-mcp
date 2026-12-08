@@ -19,7 +19,7 @@ import { openSync, readSync, closeSync, readFileSync, writeFileSync, unlinkSync 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { JevDecisionModel, runVerify } from 'jevwire';
+import { JevDecisionModel, runVerify } from '@brainwires/jevwire';
 import { evidenceFromLines } from '../plugin/lib/transcript.js';
 import { atomicClaims, decisive } from '../plugin/lib/claims.js';
 import { DEFAULT_CONFIG } from '../plugin/lib/judge.js';

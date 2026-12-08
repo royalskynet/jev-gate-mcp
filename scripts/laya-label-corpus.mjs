@@ -74,7 +74,13 @@ const records = parse(initial.toString('utf8'));
 
 // Only the records Laya has never been asked about; re-scoring a fixed corpus
 // is a different job and needs its own output.
-const pending = records.filter((r) => !r.local_answer).slice(0, LIMIT);
+// A choice with fewer than 2 options has a forced answer: the ONNX graph's top-2 node
+// throws on it (12-08, one chiikawa `tap` row retried and failed every night) and it
+// teaches or certifies nothing. Mark it once instead of retrying forever.
+const forced = (r) => Object.values(r.questions ?? {}).some((q) => q?.type === 'choice' && Object.keys(q.criteria ?? {}).length < 2);
+let marked = 0;
+for (const r of records) if (!r.local_answer && !r.unscorable && forced(r)) { r.unscorable = 'choice with <2 options'; marked++; }
+const pending = records.filter((r) => !r.local_answer && !r.unscorable).slice(0, LIMIT);
 process.stdout.write(`corpus=${records.length} pending=${pending.length} model_dir=${MODEL_DIR}\n`);
 
 // How many answers may be in flight before they are on disk. The whole pass
@@ -138,7 +144,7 @@ if (pending.length) {
   }
   await laya.release?.();
 }
-if (scored) flush();
+if (scored || marked) flush();
 const rate = scored ? (agreed / scored) : 0;
 process.stdout.write(`${dryRun ? '[dry-run] ' : ''}scored=${scored} agree=${agreed} (${(rate * 100).toFixed(1)}%) failed=${failed} deferred=${deferred}\n`);
 

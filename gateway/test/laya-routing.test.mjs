@@ -388,3 +388,25 @@ test('a stale, broken or missing whitelist file is an empty whitelist', async ()
   assert.equal(loadWhitelist(f, now).size, 0);
   assert.equal(loadWhitelist(join(dir, 'missing.json'), now).size, 0);
 });
+
+// issue #6: laya-only's 503 said only LAYA_ABSTAIN, so "the state was filtered"
+// and "the model is down" looked the same.
+test('laya-only abstain carries why Laya kept nothing', async () => {
+  const stub = async () => { const e = new Error('laya abstained'); e.code = 'LAYA_ABSTAIN'; throw e; };
+  const noul = { type: 'noul', instructions: 'greeting?', criteria: { true: 'y', false: 'n' } };
+  const catchAbstain = (p) => p.then(() => assert.fail('expected LAYA_ABSTAIN'), (e) => { assert.equal(e.code, 'LAYA_ABSTAIN'); return e.abstain; });
+  const quiet = { record: () => {}, handoff: () => {} };
+
+  const ok = async (s, q) => ({ model: 'laya', answers: Object.fromEntries(Object.keys(q).map(id => [id, { type: 'noul', noul: 0.99 }])) });
+  const filtered = makeLayaRouter({ local: ok, cloud: stub, ...quiet });
+  assert.deepEqual(await catchAbstain(filtered({ question: 'q', options: [], context: '' }, { n: noul })),
+    { reason: 'excluded-state', reasons: { 'excluded-state': 1 } });
+
+  const down = makeLayaRouter({ local: async () => { throw ERR.timeout('model load timed out'); }, cloud: stub, ...quiet });
+  assert.deepEqual(await catchAbstain(down({ user_request: 'hi' }, { n: noul, m: noul })),
+    { reason: 'model-down', reasons: { 'model-down': 2 }, local_error: 'ERR_TIMEOUT' });
+
+  const unsure = makeLayaRouter({ local: async (s, q) => ({ model: 'laya', answers: Object.fromEntries(Object.keys(q).map(id => [id, { type: 'noul', noul: 0.5 }])) }), cloud: stub, ...quiet });
+  assert.deepEqual(await catchAbstain(unsure({ user_request: 'hi' }, { n: noul })),
+    { reason: 'low-confidence', reasons: { 'low-confidence': 1 } });
+});

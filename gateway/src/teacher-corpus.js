@@ -17,6 +17,7 @@ import { appendFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { redact } from './redact.js';
 
 const REAL_TEACHER_CORPUS = join(homedir(), '.jevgate', 'teacher-corpus.jsonl');
 export const TEACHER_CORPUS_FILE = process.env.JEV_TEACHER_CORPUS ?? REAL_TEACHER_CORPUS;
@@ -35,7 +36,10 @@ export function recordTeacherSample({ state, questions, result, caller = null },
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     if (existsSync(file)) chmodSync(file, 0o600);
     const question_digest = createHash('sha256').update(JSON.stringify(questions)).digest('hex');
-    appendFileSync(file, JSON.stringify({
+    // 11-10: mask the whole record at the entry point, not at the night scan. The
+    // corpus is what gitleaks reads at rest, so a secret that reaches this call is
+    // already gone by the time it is serialised — no sink downstream can re-add it.
+    const row = redact({
       id: randomUUID(),
       ts: new Date().toISOString(),
       schema_version: 1,
@@ -56,7 +60,8 @@ export function recordTeacherSample({ state, questions, result, caller = null },
       split: 'unassigned',
       training_eligible: false,
       ...extra,
-    }) + '\n', { mode: 0o600 });
+    });
+    appendFileSync(file, JSON.stringify(row) + '\n', { mode: 0o600 });
     return true;
   } catch {
     return false;
