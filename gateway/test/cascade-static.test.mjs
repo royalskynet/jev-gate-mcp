@@ -6,19 +6,25 @@ import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-test('cascade-server main wiring uses beam-free CLI adapter, not OpenRouter', () => {
+test('cascade-server main wiring uses OpenRouter accounts before the free pool', () => {
   const src = readFileSync(join(root, 'gateway/src/cascade-server.js'), 'utf8');
   assert.equal(src.includes('makeOpenrouterAdapter('), false);
-  assert.match(src, /makeOpencodeCliAdapter/);
+  assert.match(src, /makeOpenrouterAccounts/);
+  assert.match(src, /makeFreePoolAdapter/);
 });
 
-test('makeOpencodeCliAdapter does not use fetch', () => {
-  const src = readFileSync(join(root, 'gateway/src/adapters.js'), 'utf8');
-  const start = src.indexOf('export function makeOpencodeCliAdapter');
-  assert.ok(start >= 0, 'adapter missing');
-  const next = src.indexOf('\n// --- Beam', start);
-  const body = src.slice(start, next > start ? next : undefined);
-  assert.equal(body.includes('fetch'), false, 'opencode CLI adapter must not fetch');
+test('cascade-server main wiring orders Zen, two OpenRouter accounts, then the pool', () => {
+  const src = readFileSync(join(root, 'gateway/src/cascade-server.js'), 'utf8');
+  const main = src.slice(src.indexOf('if (process.argv[1]'));
+  assert.match(main, /const pool = makeFreePoolAdapter\(\{\}\)/);
+  assert.match(main, /fallback: pool/);
+  const firstKey = main.indexOf('readKey(DEFAULTS.zenBackupKeyFile)');
+  const secondKey = main.indexOf("readKey(path.join(path.dirname(DEFAULTS.zenBackupKeyFile), 'OPENROUTER_API_KEY.txt'))");
+  assert.ok(firstKey >= 0, 'first OpenRouter key is DEFAULTS.zenBackupKeyFile');
+  assert.ok(secondKey > firstKey, 'second OpenRouter key is OPENROUTER_API_KEY.txt in the same directory');
+  assert.match(main, /makeZenAdapter\(\{ apiKey: zenKey, model: 'jev-1\.13-free', backup \}\) : backup/);
+  assert.match(main, /withRedaction\(withPiiScrub\(zen\)\)/);
+  assert.equal(main.includes('withTeacherCorpus'), false);
 });
 
 // Main-block identifiers only fail at daemon start (tests never run main): every called factory must be imported.

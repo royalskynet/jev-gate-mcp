@@ -379,44 +379,32 @@ async function meteredFetch($, url, init) {
  * and re-read every session.compact, so cutover and rollback need no restart.
  * Same contract as the Stop gate (plugin/lib/judge.js getStopModel): by
  * default an unreachable daemon sends the request straight to its original
- * host, so a dead daemon never turns compaction off. The operator opt-in
- * `compact-mode: "laya-only"` reverses that fallback on purpose: no compact
- * judgment may become a cloud call, even when the daemon is down.
+ * host, so a dead daemon never turns compaction off.
  */
 let cascadeUrl = '';
-let cascadeMode = '';
 export async function readCascadeUrl($, file = `${ENV.HOME || ENV.USERPROFILE}/.jevgate/cascade-callers.json`) {
   try {
     const raw = await $.fs.read(file);
     const parsed = JSON.parse(raw);
     const url = parsed?.compact;
     cascadeUrl = typeof url === 'string' && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(url) ? url.replace(/\/+$/, '') : '';
-    cascadeMode = parsed?.['compact-mode'] === 'laya-only' ? 'laya-only' : '';
   } catch {
     cascadeUrl = '';
-    cascadeMode = '';
   }
   return cascadeUrl;
-}
-
-function layaOnlyUnavailable() {
-  return { status: 503, ok: false, text: '{"error":{"type":"LAYA_ONLY_UNAVAILABLE"}}' };
 }
 
 export async function fetchVia($, url, init) {
   const path = url.match(/\/v1\/systemone$/) ? '/v1/systemone' : '';
   if (!path) return $.http.fetch(url, init);
-  const strictLaya = cascadeMode === 'laya-only';
-  if (!cascadeUrl) return strictLaya ? layaOnlyUnavailable() : $.http.fetch(url, init);
+  if (!cascadeUrl) return $.http.fetch(url, init);
   try {
     const headers = { ...init?.headers, 'x-jev-caller': 'compact' };
-    if (strictLaya) headers['x-jev-mode'] = 'laya-only';
     const res = await $.http.fetch(cascadeUrl + path, { ...init, headers });
-    if (strictLaya) return res;
     // Daemon 5xx (its whole chain failed or timed out) falls back too; a 4xx is the request's own fault.
     if (!(res?.status >= 500)) return res;
   } catch {
-    if (strictLaya) return layaOnlyUnavailable();
+    /* fall through to the original host */
   }
   return $.http.fetch(url, init);
 }
@@ -596,8 +584,7 @@ export const register = (on, options = {}) => {
         refreshConfig(zenCooling(status, await $.clock.now().catch(() => NaN)));
       }
       await readCascadeUrl($);
-      const strictLaya = cascadeMode === 'laya-only';
-      const key = strictLaya ? 'laya-only' : await apiKey($, options);
+      const key = await apiKey($, options);
       if (!key) {
         await compactLedger($, 'jev-compact: no provider key, built-in compaction runs', measurement, 'fallback');
         return next(e);

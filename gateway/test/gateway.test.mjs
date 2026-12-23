@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadRegistry } from '../src/registry.js';
+import { SERVER_INSTRUCTIONS } from '../src/server.js';
 import { makeFakeAdapter, FakeMode, makeOpenrouterAdapter } from '../src/adapters.js';
 import { JevGateway, composeGate } from '../src/gateway.js';
 import { ERR, LIMITS, killSwitchGlobal, killSwitchPolicy, resetRuntime } from '../src/core.js';
@@ -118,6 +119,14 @@ test('registry: released policy specs are deep-frozen (immutable)', async () => 
 
 test('registry: unknown version selection fails loudly', async () => {
   assert.throws(() => registry.resolve('completion-claims', 99), (e) => e.code === 'ERR_BAD_REQUEST');
+});
+
+test('registry: unknown-policy error and SERVER_INSTRUCTIONS name every policy id, so callers stop guessing', () => {
+  assert.throws(() => registry.resolve('completion-claim'), (err) => {
+    assert.ok(err.message.includes('unknown policy: completion-claim'), err.message);
+    for (const id of registry.ids()) assert.ok(err.message.includes(id) && SERVER_INSTRUCTIONS.includes(id), `missing id ${id}: ${err.message}`);
+    return true;
+  });
 });
 
 test('registry: incomplete semantic mappings fail at startup instead of falling back to confidence-only', () => {

@@ -17,40 +17,13 @@
  * @param {string} opts.claim        the claimed completion ("done", "fixed"…)
  * @param {object[]} opts.evidence   execution records; see shape below
  * @param {object}  [opts.judge]     optional injectable `(ctx)=>Promise<{verdict,confidence}>`
- * @param {boolean} [opts.layaNoul] legacy flag: now uses Jev, never a local model
- * @param {function} [opts.noulJudge] injectable semantic judge for offline tests
- * @returns {{ verdict:'pass'|'fail'|'unknown', evidence:object[], note?, jev?:object, laya?:object }}
+ * @returns {{ verdict:'pass'|'fail'|'unknown', evidence:object[], note?, jev?:object }}
  *
  * evidence record shape: `{ kind, path?, line?, text, ok? }` where `ok` is a
  * boolean only meaningful for executable/runnable evidence.
  */
-/**
- * Legacy export name retained for callers. Completion checks now use Jev
- * with the execution evidence supplied; null on failure, verdict unchanged.
- * @param {object} ctx { claim, evidence }
- * @returns {Promise<{ noul:number }|null>}
- */
-export async function layaNoulCheck(ctx, localJudge) {
-  try {
-    const transport = localJudge ? null : await (await import('./live.js')).liveTransport();
-    const fn = localJudge ?? (transport && (async (state, questions) =>
-      (await transport.evaluate({ state, questions })).answers));
-    if (!fn) return null;
-    const answers = await fn(ctx, {
-      noul: {
-        type: 'noul',
-        instructions: '提供的 execution evidence 是否支持 claim 所聲稱的完成結果？缺少證據不得視為支持。',
-      },
-    });
-    const v = answers?.noul?.noul;
-    return Number.isFinite(v) && v >= 0 && v <= 1 ? { noul: v } : null;
-  } catch {
-    return null; // advisory: any failure is ignored, verdict untouched
-  }
-}
-
 export async function verifyCompletion(opts = {}) {
-  const { claim, evidence = [], judge, layaNoul, noulJudge } = opts;
+  const { claim, evidence = [], judge } = opts;
   const ev = Array.isArray(evidence) ? evidence : [];
 
   // Deterministic gate: no execution evidence at all -> unknown.
@@ -81,7 +54,6 @@ export async function verifyCompletion(opts = {}) {
         out.jev = null; // Jev opinion is advisory; its failure doesn't move pass->unknown
       }
     }
-    if (layaNoul) out.laya = await layaNoulCheck({ claim, evidence: ev }, noulJudge);
     return out;
   }
 
@@ -95,7 +67,6 @@ export async function verifyCompletion(opts = {}) {
       out.jev = null;
     }
   }
-  if (layaNoul) out.laya = await layaNoulCheck({ claim, evidence: ev }, noulJudge);
   return out;
 }
 

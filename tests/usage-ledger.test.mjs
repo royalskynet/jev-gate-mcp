@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { logUsage, meteredFetch, usageFile, handoffFile } from '../agent-glue/src/usage-ledger.js';
+import { logUsage, meteredFetch, usageFile } from '../agent-glue/src/usage-ledger.js';
 import { hookUsageFile } from '../agent-glue/claude/usage-line.mjs';
 
 const SECRET = 'PROMPT-CONTENT-must-not-leak';
@@ -29,25 +29,13 @@ test('a usage line carries the counters and none of the content passed with them
   assert.equal(line.status, 429);
 });
 
-test('a reason code is kept only when given', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'jev-usage-')), 'usage.jsonl');
-  logUsage({ caller: 'cascade:x', status: 503, reason: 'excluded-state' }, file);
-  logUsage({ caller: 'cascade:x', status: 200 }, file);
-  const [a, b] = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
-  assert.equal(a.reason, 'excluded-state');
-  assert.equal('reason' in b, false);
-});
-
-// fix 10668: a bare `node --test` used to append laya-routing fixtures to the
-// live laya-handoff.jsonl as caller cascade:compact — 16 of the 210 "invalid"
-// rows on 10-18 were test runs. Under the test runner the default is off.
-test('under node --test the ledgers default to off; an explicit path still wins; hosts get the live file', () => {
+// fix 10668: a bare `node --test` used to write fixtures to the live ledger.
+// Under the test runner the default is off.
+test('under node --test the ledger defaults to off; an explicit path still wins; hosts get the live file', () => {
   const t = { NODE_TEST_CONTEXT: 'child-v8' };
   assert.equal(usageFile(t), 'off');
-  assert.equal(handoffFile(t), 'off');
-  assert.equal(handoffFile({ ...t, JEV_HANDOFF_LOG: '/tmp/h.jsonl' }), '/tmp/h.jsonl');
+  assert.equal(usageFile({ ...t, JEV_USAGE_LOG: '/tmp/u.jsonl' }), '/tmp/u.jsonl');
   assert.match(usageFile({}), /\.jevgate\/usage\.jsonl$/);
-  assert.match(handoffFile({}), /\.jevgate\/laya-handoff\.jsonl$/);
 });
 
 test('an unwritable ledger answers false instead of throwing', () => {
@@ -118,4 +106,13 @@ test('the prune hook leaves one hook-triage line per Jev call, 429 included, con
   } finally {
     if (prev === undefined) delete process.env.JEV_USAGE_LOG; else process.env.JEV_USAGE_LOG = prev;
   }
+});
+
+test('a reason code is kept only when given', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'jev-usage-')), 'usage.jsonl');
+  logUsage({ caller: 'cascade:x', status: 503, reason: 'excluded-state' }, file);
+  logUsage({ caller: 'cascade:x', status: 200 }, file);
+  const [a, b] = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(a.reason, 'excluded-state');
+  assert.equal('reason' in b, false);
 });

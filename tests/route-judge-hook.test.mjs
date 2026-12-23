@@ -1,5 +1,5 @@
-// ~/.claude/hooks/route-judge.mjs 走 cascade 的四條路（PLAN-20261020-routejudge-laya-lane B）：
-// daemon 在 → cascade、不送 lane header（白名單由 daemon 決定）；daemon 沒開 → 直打；
+// ~/.claude/hooks/route-judge.mjs 走 cascade 的四條路：
+// daemon 在 → cascade；daemon 沒開 → 直打；
 // 非 loopback／沒設鍵 → 直打。直打用 fake provider，cascade 用本機假伺服器，零 token。
 // hook 不在 repo 裡（正本 ~/.claude/hooks），沒裝的機器跳過。
 import test from 'node:test';
@@ -29,7 +29,7 @@ test('route-judge hook: cascade when the daemon is up, direct otherwise', { skip
   const srv = createServer((req, res) => {
     let b = ''; req.on('data', (c) => { b += c; });
     req.on('end', () => {
-      hits.push({ caller: req.headers['x-jev-caller'], lane: req.headers['x-jev-laya-qtypes'], qs: Object.keys(JSON.parse(b).questions).sort().join() });
+      hits.push({ caller: req.headers['x-jev-caller'], qs: Object.keys(JSON.parse(b).questions).sort().join() });
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ answers: { tier: { type: 'choice', choice: 'L2', confidence: 0.9 },
         ambiguous: { type: 'noul', noul: 0.8 }, wrong_reading_costly: { type: 'noul', noul: 0.7 } } }));
@@ -43,7 +43,7 @@ test('route-judge hook: cascade when the daemon is up, direct otherwise', { skip
     assert.equal(up.tier, 'L2');
     assert.equal(up.ask_first, true);
     // routes 空：route 題只剩 none 一個選項，jevwire 會拒，所以整題不送。
-    assert.deepEqual(hits, [{ caller: 'route-judge', lane: undefined, qs: 'ambiguous,tier,wrong_reading_costly' }]);
+    assert.deepEqual(hits, [{ caller: 'route-judge', qs: 'ambiguous,tier,wrong_reading_costly' }]);
 
     srv.close(); await new Promise((r) => setTimeout(r, 50));
     const down = await run(dir, { 'route-judge': `http://127.0.0.1:${port}` });
@@ -51,7 +51,7 @@ test('route-judge hook: cascade when the daemon is up, direct otherwise', { skip
     assert.equal(down.status, 'ok');
 
     await run(dir, { 'route-judge': 'http://100.64.0.2:8793' });
-    assert.equal(lastVia(dir), 'direct', 'tailnet daemon is laya-only; route-judge needs the cloud judge');
+    assert.equal(lastVia(dir), 'direct', 'non-loopback cascade URLs stay on the direct path');
     await run(dir, { compact: `http://127.0.0.1:${port}` });
     assert.equal(lastVia(dir), 'direct');
     assert.equal(hits.length, 1);

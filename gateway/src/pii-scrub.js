@@ -8,7 +8,7 @@
  */
 
 export const DEFAULT_SCRUB_URL = process.env.JEV_CASCADE_SCRUB_URL || 'http://127.0.0.1:4102/scrub';
-const DEFAULT_TIMEOUT_MS = 5000;
+const DEFAULT_TIMEOUT_MS = 20000;
 
 function flattenStrings(value, list) {
   if (typeof value === 'string') { list.push(value); return; }

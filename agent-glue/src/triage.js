@@ -220,7 +220,7 @@ export async function triage(input = {}, deps = {}) {
   const slice = sliceText(input.text, cfg.ask_chars);
   const fingerprint = configFingerprint(cfg);
   const catFp = catalogFingerprint(catalog);
-  const cacheKey = JSON.stringify([slice, bucket, fingerprint, Boolean(input.has_images), Boolean(input.pinned), input.profile ?? 'default', catFp, Boolean(deps.localJudge)]);
+  const cacheKey = JSON.stringify([slice, bucket, fingerprint, Boolean(input.has_images), Boolean(input.pinned), input.profile ?? 'default', catFp]);
 
   const hit = cache.get(cacheKey);
   if (hit) {

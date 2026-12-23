@@ -150,7 +150,7 @@ export class Registry {
 
   resolve(id, version) {
     const def = this._raw[id];
-    if (!def) throw ERR.badRequest(`unknown policy: ${id}`);
+    if (!def) throw ERR.badRequest(`unknown policy: ${id}; valid: ${this.ids().join(', ')}`);
     if (version !== undefined) {
       const v = def.versions.find((x) => String(x.version) === String(version));
       if (!v) throw ERR.badRequest(`policy ${id}: unknown version ${version}`);

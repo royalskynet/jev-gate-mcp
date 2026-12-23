@@ -18,62 +18,40 @@ They share a repo and a provider key, nothing else. The rest of this page is the
 prune plugin; the gateway has its own [README](../gateway/README.md), and the glue
 has [`docs/agent-glue.md`](agent-glue.md).
 
-<a id="laya-routing"></a>
+<a id="cloud-routing"></a>
 
-## LAYA + Jev: limited local classification pilot
+## Cloud cascade routing
 
-With `JEV_PROVIDER=laya`, the **Decision Gateway** uses the existing local LAYA
-model only for approved, short, fixed-choice classifications. Jev handles other
-judgments. This setting does not move the separate prune/compaction hooks to LAYA.
-To disable the cloud fallback entirely, set `JEV_PROVIDER=laya-only`: requests
-Laya cannot answer fail instead of reaching Jev, and no cloud credential is required.
+This project no longer includes a local inference model. Every judgment uses a
+cloud provider. Before anything leaves the machine, `withRedaction` masks
+secrets and `withPiiScrub` sends the state through the local PII scrub gate.
+When that gate fails, the request fails instead of sending the original text.
 
-| Request | Provider |
-|---|---|
-| Exact `TASK_KIND` or `MESSAGE_TOPIC` schema, eligible standalone text up to 320 characters | LAYA first |
-| Local error, malformed answer, `no_match`, or task-kind `general` | Jev fallback |
-| Other schemas, explicit model, longer/context-rich requests, difficulty, risk, verification, review, relevance, or any policy | Jev |
+The cascade daemon (`gateway/src/cascade-server.js`) uses this cloud order:
 
-Import the approved schemas from [`classification-profiles.js`](../gateway/src/classification-profiles.js).
-Only their full schema matches are eligible; a matching question name alone is
-insufficient. Obvious negation/multi-step/context-dependent wording is excluded
-conservatively; these checks do not recognize every ambiguous request. In mixed
-batches, only eligible questions go to LAYA. Remaining questions and fallbacks
-share one Jev request; successful local answers are not asked again.
+1. Zen Jev free tier.
+2. OpenRouter account 1.
+3. OpenRouter account 2.
+4. The free pool.
 
-Use [`.env.example`](../.env.example) as a configuration reference. Set `JEV_PROVIDER=laya`,
-`JEV_LAYA_MODEL_DIR` to an **already downloaded** bundle, and `JEV_API_KEY_FILE`
-to the Jev credential file. A basename containing `TYPESAFE` selects native
-TypeSafe; otherwise the hybrid path uses OpenRouter. `JEV_MODEL` configures the
-cloud adapter. Missing cloud credentials produce errors for cloud work; they do
-not expand local eligibility. No weights are downloaded automatically. The
-current INT8 bundle is about 540 MB on disk; previously measured load peaks were
-about 1.2–1.9 GB RSS. Local does not mean memory-free. Loading remains lazy, with
-idle unloading controlled by `JEV_LAYA_IDLE_MS` (default ten minutes).
+The daemon also provides a shared answer cache and `/health`. The local HTTP
+entry point does not mean local inference; it only reduces duplicate calls and
+keeps cloud traffic behind one governed path.
 
-**Cost:** a successful local-only classification avoids a Jev request. Mixed
-batches still call Jev, and local failures can fall back to it. Net savings have
-not been measured. No extra teacher calls are made just to collect examples.
+`JEV_PROVIDER` supports `zen`, `typesafe`, `openrouter`, and the test-only
+`fake`. Any other value, including the legacy `laya` or `laya-only`, fails
+explicitly when the gateway is built; it is never rerouted silently.
 
-**Data:** local classification attempts are saved to the private, mode-`0600`
-`~/.jevgate/routing-samples.jsonl` by default; set `JEV_ROUTING_LOG=off` to disable.
-It contains the input text. Keep it outside Git and review/redact it before use.
-Jev fallback answers are teacher suggestions, not gold labels: `label` stays
-`null`, `training_eligible` stays `false`. There is **no automatic scoring or
-training**. Human labels, deduplication, and separate training/test sets are
-required. Per-record bundle fingerprints are not yet recorded; archive datasets
-and record model/tokenizer/runtime versions before changing the bundle.
+Requests carrying `x-jev-mode: laya-only` are not routed to any model. The
+cascade daemon immediately returns 503 with error type
+`LOCAL_ONLY_UNAVAILABLE` and does not read or write the answer cache. When
+`JEV_CASCADE_CLOUD_CALLERS` is configured, remote callers outside that list
+receive the same 503. Malformed requests still return 422 first.
 
-**Validation and limits:** 273 offline tests passed, two skipped; build and
-gateway acceptance passed. Eight synthetic Chinese checks produced 7/8 correct
-(task kind 4/4, topic 3/4), not a general accuracy benchmark. Untrusted
-`rl_agent` action logits are omitted, not converted into fabricated probabilities.
-Policies remain advisory/shadow as configured. After updating this checkout,
-restart its MCP process; separately installed plugin caches need their own
-update. Live cloud behavior and post-restart traffic were not verified in this
-change. See [Issue #10](https://github.com/royalskynet/jev-gate-mcp/issues/10) for
-the remaining semantic-quality problem and [DEV LOG §25](DEVLOG.md) for
-the exact offline command and evidence.
+A non-loopback tailnet bind remains fail-closed: `JEV_CASCADE_ALLOW_NODES` must
+resolve to allowed source IPs, and `JEV_CASCADE_TAILNET_CLOUD=1` must be set
+explicitly. Without both conditions the daemon refuses to bind; removing the
+local model does not loosen that guard.
 
 ## Prune plugin
 

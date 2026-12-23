@@ -49,34 +49,36 @@ test('redact masks a short labelled sk- key', () => {
   assert.equal(redact('task: sk-learn notes'), 'task: sk-learn notes');
 });
 
-// The incident: a pasted key in a hook prompt reached the cloud teacher and the
-// teacher corpus. Both sinks sit behind the adapter boundary and must see only
-// the masked state.
-// The public lite build ships without local-lane.js; this case drives the laya provider's injection seam.
-const noLocalLane = !fs.existsSync(new URL('../src/local-lane.js', import.meta.url)) && 'local lane not in this build';
-
-test('gateway masks state before the cloud provider and the teacher corpus', { skip: noLocalLane }, async () => {
+// The incident: a pasted key in a hook prompt reached the cloud provider. The
+// provider boundary must see only the masked state.
+test('gateway masks state before the cloud provider', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-redact-'));
-  const keyFile = path.join(dir, 'TYPESAFE_API_KEY.txt');
+  const keyFile = path.join(dir, 'OPENROUTER_API_KEY.txt');
   fs.writeFileSync(keyFile, 'x');
   const seen = [];
-  const recorded = [];
-  const { gateway } = buildGateway({
-    provider: 'laya', apiKeyFile: keyFile,
-    layaAdapter: async () => { throw new Error('laya off'); },
-    jevAdapter: async (state) => { seen.push(state); return { model: 'jev-test', answers: { q: { type: 'noul', noul: 1 } } }; },
-    recordTeacherSample: (s) => { recorded.push(s.state); },
-  });
-  await gateway.evaluate({
-    state: { user_request: `key=${OR_KEY}`, phase: 'acting' },
-    questions: { q: { type: 'noul', instructions: 'ok?', criteria: { true: 'yes', false: 'no' } } },
-  });
-  assert.ok(seen.length >= 1, 'cloud adapter was called');
-  for (const s of [...seen, ...recorded]) {
-    assert.doesNotMatch(JSON.stringify(s), /a1b2c3a1b2c3/);
-    assert.match(JSON.stringify(s), /REDACTED:openrouter/);
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    seen.push(JSON.parse(init.body).state);
+    return new Response(JSON.stringify({
+      model: 'mock',
+      answers: { q: { type: 'noul', noul: 1 } },
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const { gateway } = buildGateway({ provider: 'openrouter', apiKeyFile: keyFile });
+    await gateway.evaluate({
+      state: { user_request: `key=${OR_KEY}`, phase: 'acting' },
+      questions: { q: { type: 'noul', instructions: 'ok?', criteria: { true: 'yes', false: 'no' } } },
+    });
+  } finally {
+    global.fetch = realFetch;
   }
-  assert.ok(recorded.length >= 1, 'teacher corpus was written');
+  assert.ok(seen.length >= 1, 'cloud adapter was called');
+  for (const state of seen) {
+    assert.doesNotMatch(JSON.stringify(state), /a1b2c3a1b2c3/);
+    assert.match(JSON.stringify(state), /REDACTED:openrouter/);
+  }
 });
 
 // 11-10: gitleaks hit the corpus at rest on a base64 handshake (url /
@@ -134,11 +136,11 @@ const PLAIN_URLS = [
 ];
 const SECRET_URLS = [
   'https://user:pw@fake.invalid/private',            // userinfo
-  'https://fake.invalid/cb?token=abc123def',         // auth token param
-  'https://fake.invalid/cb?access_token=abc123def',  // auth token param
-  'https://fake.invalid/o?api_key=abc123def',        // api key param
+  'https://fake.invalid/cb?token=fake',         // auth token param
+  'https://fake.invalid/cb?access_token=fake',  // auth token param
+  'https://fake.invalid/o?api_key=fake',        // api key param
   'https://fake.invalid/f?X-Amz-Signature=deadbeef', // signature param
-  'https://fake.invalid/p#access_token=abc123def',   // token fragment
+  'https://fake.invalid/p#access_token=fake',   // token fragment
   'wss://fake.invalid/ws?x=1',                       // handshake
   'ws://fake.invalid/socket',                        // handshake
 ];

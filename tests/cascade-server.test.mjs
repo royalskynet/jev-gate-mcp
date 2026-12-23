@@ -1,15 +1,13 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeCascadeServer, resolveTailnetIps, tailnetBindAllowed, trackLane } from '../gateway/src/cascade-server.js';
+import { makeCascadeServer, resolveTailnetIps, tailnetBindAllowed } from '../gateway/src/cascade-server.js';
 
 describe('cascade-server', () => {
   let server;
   let baseUrl;
   let logs;
   let cascadeCalls;
-  let layaOnlyCalls;
   let cascadeImpl;
-  let layaOnlyImpl;
 
   afterEach(async () => {
     if (server) {
@@ -22,13 +20,10 @@ describe('cascade-server', () => {
   const start = async (opts = {}) => {
     logs = [];
     cascadeCalls = 0;
-    layaOnlyCalls = 0;
     cascadeImpl = opts.cascadeImpl || (async () => ({ model: 'fake/cascade', answers: { q1: { type: 'noul', noul: 1 } }, usage: { input_tokens: 1, output_tokens: 2 } }));
-    layaOnlyImpl = opts.layaOnlyImpl || (async () => ({ model: 'fake/laya', answers: { q1: { type: 'noul', noul: 0 } }, usage: { input_tokens: 3, output_tokens: 4 } }));
     const cascade = async (state, questions, o) => { cascadeCalls++; return cascadeImpl(state, questions, o); };
-    const layaOnly = async (state, questions, o) => { layaOnlyCalls++; return layaOnlyImpl(state, questions, o); };
     const log = (rec) => { logs.push(rec); };
-    server = makeCascadeServer({ cascade, layaOnly, log, ...opts.serverOpts });
+    server = makeCascadeServer({ cascade, log, ...opts.serverOpts });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
   };
@@ -44,6 +39,15 @@ describe('cascade-server', () => {
     const res = await fetch(`${baseUrl}/health`);
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { ok: true });
+  });
+
+  test('an ordinary request reaches the cloud cascade', async () => {
+    await start();
+    const body = { state: { user_request: 'test' }, questions: { q1: { type: 'noul' } } };
+    const res = await post(body);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).model, 'fake/cascade');
+    assert.equal(cascadeCalls, 1);
   });
 
   test('second identical request is served from cache', async () => {
@@ -71,49 +75,31 @@ describe('cascade-server', () => {
     assert.equal(cascadeCalls, 2);
   });
 
-  test('x-jev-mode laya-only routes to layaOnly', async () => {
+  test('x-jev-mode laya-only returns LOCAL_ONLY_UNAVAILABLE and never calls the cloud cascade', async () => {
     await start();
     const body = { state: { user_request: 'test' }, questions: { q1: { type: 'noul' } } };
     const res = await post(body, { 'x-jev-mode': 'laya-only' });
-    assert.equal(res.status, 200);
-    assert.equal(layaOnlyCalls, 1);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: { type: 'LOCAL_ONLY_UNAVAILABLE' } });
     assert.equal(cascadeCalls, 0);
   });
 
-  test('LAYA_ABSTAIN maps to 503', async () => {
-    await start({ layaOnlyImpl: async () => { const e = new Error('abstain'); e.code = 'LAYA_ABSTAIN'; throw e; } });
-    const body = { state: { user_request: 'test' }, questions: { q1: { type: 'noul' } } };
+  test('laya-only does not read an existing cache entry', async () => {
+    await start();
+    const body = { state: { user_request: 'cached' }, questions: { q1: { type: 'noul' } } };
+    assert.equal((await post(body)).status, 200);
+    assert.equal(cascadeCalls, 1);
     const res = await post(body, { 'x-jev-mode': 'laya-only' });
     assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: { type: 'LAYA_ABSTAIN' } });
+    assert.equal(res.headers.get('x-jev-cache'), null);
+    assert.equal(cascadeCalls, 1);
   });
 
-  // issue #6: the reason code reaches the caller, the usage line and /health.
-  test('LAYA_ABSTAIN with a reason passes it to the body, the log and /health', async () => {
-    const abstain = { reason: 'excluded-state', reasons: { 'excluded-state': 1 } };
-    await start({
-      serverOpts: { laneStatus: () => ({ ok: false, at: 't', error: 'ERR_TIMEOUT' }), now: () => 0 },
-      layaOnlyImpl: async () => { const e = new Error('abstain'); e.code = 'LAYA_ABSTAIN'; e.abstain = abstain; throw e; },
-    });
-    const res = await post({ state: { question: 'q' }, questions: { q1: { type: 'noul' } } }, { 'x-jev-mode': 'laya-only' });
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: { type: 'LAYA_ABSTAIN', ...abstain } });
-    assert.equal(logs[0].reason, 'excluded-state');
-    const health = await (await fetch(`${baseUrl}/health`)).json();
-    assert.deepEqual(health, { ok: true, laya: {
-      last_call: { ok: false, at: 't', error: 'ERR_TIMEOUT' },
-      last_abstain: { at: new Date(0).toISOString(), ...abstain } } });
-  });
-
-  test('trackLane remembers the last local call without changing its result', async () => {
-    let fail = false;
-    const lane = trackLane(async () => { if (fail) { const e = new Error('x'); e.code = 'ERR_TIMEOUT'; throw e; } return 42; }, () => 0);
-    assert.deepEqual(lane.status(), { ok: null, at: null });
-    assert.equal(await lane(), 42);
-    assert.deepEqual(lane.status(), { ok: true, at: new Date(0).toISOString() });
-    fail = true;
-    await assert.rejects(lane(), { code: 'ERR_TIMEOUT' });
-    assert.deepEqual(lane.status(), { ok: false, at: new Date(0).toISOString(), error: 'ERR_TIMEOUT' });
+  test('malformed requests still return 422 before the local-only gate', async () => {
+    await start();
+    const res = await post('{not json', { 'x-jev-mode': 'laya-only' });
+    assert.equal(res.status, 422);
+    assert.equal(cascadeCalls, 0);
   });
 
   test('JEV_BUDGET_EXCEEDED maps to 402', async () => {
@@ -124,12 +110,11 @@ describe('cascade-server', () => {
     assert.deepEqual(await res.json(), { error: { type: 'JEV_BUDGET_EXCEEDED' } });
   });
 
-  test('body.model is not forwarded to fn opts', async () => {
+  test('body.model is not forwarded to cascade opts', async () => {
     let receivedOpts;
     await start({ cascadeImpl: async (s, q, o) => { receivedOpts = o; return { model: 'm', answers: {}, usage: { input_tokens: 0, output_tokens: 0 } }; } });
     const body = { state: { user_request: 'test' }, questions: { q1: { type: 'noul' } }, model: 'evil-model' };
     await post(body);
-    // 只帶伺服器自己標的 caller（給 laya-handoff.jsonl），呼叫端給的 model 不得進來
     assert.deepEqual(receivedOpts, { caller: 'cascade:unknown' });
   });
 
@@ -151,29 +136,13 @@ describe('cascade-server', () => {
     assert.deepEqual(logs.map(l => l.caller), ['cascade:compact', 'cascade:unknown']);
   });
 
-  // Triage keeps costly_mistake (noul) on the cloud judge; the header is how it
-  // says so to the daemon. Without it the default lane (score,noul) would let
-  // Laya call a risky task "safe" and the effort knob would drop on it.
-  test('x-jev-laya-qtypes picks a per-request lane, keyed separately in the cache', async () => {
-    const lanes = [];
-    await start({ serverOpts: { cascadeFor: (q) => { lanes.push(q.join(',')); return async () => ({ model: 'fake/lane', answers: { q1: { type: 'score', score: 1 } } }); } } });
-    const body = { state: { user_request: 'x' }, questions: { q1: { type: 'score' } } };
-    const r1 = await post(body, { 'x-jev-laya-qtypes': 'score, BAD!,score' });
-    assert.equal((await r1.json()).model, 'fake/lane');
-    assert.deepEqual(lanes, ['score']);
-    assert.equal(cascadeCalls, 0);
-    const r2 = await post(body); // no header -> default cascade, not the lane's cache entry
-    assert.equal((await r2.json()).model, 'fake/cascade');
-    assert.equal(r2.headers.get('x-jev-cache'), null);
-  });
-
   // Shared instance for another tailnet node: anyone else who reaches the port
   // (other tailnet devices, a leaked URL) must be turned away before any judge runs.
-  test('allowFrom rejects other source IPs with 403 and never calls a judge', async () => {
+  test('allowFrom rejects other source IPs with 403 and never calls the cascade', async () => {
     await start({ serverOpts: { allowFrom: ['100.64.0.1'] } });
     const res = await post({ questions: { q1: { type: 'noul' } } });
     assert.equal(res.status, 403);
-    assert.equal(cascadeCalls + layaOnlyCalls, 0);
+    assert.equal(cascadeCalls, 0);
     assert.equal(logs[0].status, 403);
     assert.equal(logs[0].caller, 'cascade:tailnet:unknown');
   });
@@ -182,24 +151,6 @@ describe('cascade-server', () => {
     await start({ serverOpts: { allowFrom: ['::ffff:127.0.0.1'] } });
     const res = await post({ questions: { q1: { type: 'noul' } } });
     assert.equal(res.status, 200);
-  });
-
-  // The shared instance must not let the caller opt back into the paid cloud
-  // judge: no x-jev-mode header (or any value) still lands on layaOnly.
-  test('forced laya-only mode ignores the caller header', async () => {
-    await start({ serverOpts: { mode: 'laya-only' } });
-    const r1 = await post({ questions: { q1: { type: 'noul' } } });
-    const r2 = await post({ questions: { q1: { type: 'score' } } }, { 'x-jev-mode': 'cascade', 'x-jev-laya-qtypes': 'score' });
-    assert.equal((await r1.json()).model, 'fake/laya');
-    assert.equal((await r2.json()).model, 'fake/laya');
-    assert.equal(cascadeCalls, 0);
-  });
-
-  test('forced laya-only: Laya abstain is a 503, not a cloud call', async () => {
-    await start({ serverOpts: { mode: 'laya-only' }, layaOnlyImpl: async () => { const e = new Error('abstain'); e.code = 'LAYA_ABSTAIN'; throw e; } });
-    const res = await post({ questions: { q1: { type: 'noul' } } });
-    assert.equal(res.status, 503);
-    assert.equal(cascadeCalls, 0);
   });
 
   test('resolveTailnetIps matches HostName or DNS label only', () => {
@@ -212,39 +163,74 @@ describe('cascade-server', () => {
     assert.deepEqual(resolveTailnetIps(null, ['m2-userspace']), []);
   });
 
-  test('cloudCallers: listed caller reaches cascade, others run laya-only', async () => {
+  test('cloudCallers: listed caller reaches cascade, others get LOCAL_ONLY_UNAVAILABLE', async () => {
     await start({ serverOpts: { cloudCallers: ['compact'] } });
     const body = { questions: { q1: { type: 'noul' } } };
     assert.equal((await post({ ...body, state: 'a' }, { 'x-jev-caller': 'compact' })).status, 200);
     assert.equal(cascadeCalls, 1);
-    assert.equal(layaOnlyCalls, 0);
-    assert.equal((await post({ ...body, state: 'b' }, { 'x-jev-caller': 'stop-gate' })).status, 200);
-    assert.equal((await post({ ...body, state: 'c' }, { 'x-jev-caller': 'effort:opencode' })).status, 200);
-    assert.equal((await post({ ...body, state: 'd' })).status, 200);
+    for (const [state, caller] of [['b', 'stop-gate'], ['c', 'effort:opencode'], ['d', null]]) {
+      const headers = caller ? { 'x-jev-caller': caller } : {};
+      const res = await post({ ...body, state }, headers);
+      assert.equal(res.status, 503);
+      assert.deepEqual(await res.json(), { error: { type: 'LOCAL_ONLY_UNAVAILABLE' } });
+    }
     assert.equal(cascadeCalls, 1);
-    assert.equal(layaOnlyCalls, 3);
   });
 
-  test('x-jev-laya-qtypes is ignored in laya-only mode', async () => {
-    await start({ serverOpts: { cascadeFor: () => { throw new Error('must not be called'); } } });
-    const r = await post({ questions: { q1: { type: 'score' } } }, { 'x-jev-mode': 'laya-only', 'x-jev-laya-qtypes': 'score' });
-    assert.equal((await r.json()).model, 'fake/laya');
+  test('cloud 502/429 count in health and a successful cascade resets the count', async () => {
+    let behavior = 'fail502';
+    await start({ cascadeImpl: async () => {
+      if (behavior === 'fail502') throw new Error('upstream');
+      if (behavior === 'fail429') { const e = new Error('rate'); e.status = 429; throw e; }
+      return { model: 'freepool/some:free', answers: {}, usage: { input_tokens: 0, output_tokens: 0 } };
+    } });
+    const health = async () => (await fetch(`${baseUrl}/health`)).json();
+    const ask = (state) => post({ state, questions: { q1: { type: 'noul' } } });
+
+    assert.equal((await ask('f502')).status, 502);
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 1 });
+    behavior = 'fail429';
+    assert.equal((await ask('f429')).status, 429);
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 2 });
+    behavior = 'cloud';
+    assert.equal((await ask('cloud')).status, 200);
+    assert.deepEqual(await health(), { ok: true });
+  });
+
+  test('cache hits, caller errors, and local-only 503 do not change the cloud failure count', async () => {
+    let behavior = 'cloud';
+    await start({ cascadeImpl: async () => {
+      if (behavior === 'cloud') return { model: 'freepool/some:free', answers: {}, usage: { input_tokens: 0, output_tokens: 0 } };
+      if (behavior === 'fail') throw new Error('upstream');
+      const e = new Error('bad request'); e.status = 400; throw e;
+    } });
+    const health = async () => (await fetch(`${baseUrl}/health`)).json();
+    const ask = (state, headers = {}) => post({ state, questions: { q1: { type: 'noul' } } }, headers);
+
+    assert.equal((await ask('cached')).status, 200);
+    behavior = 'fail';
+    assert.equal((await ask('fail')).status, 502);
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 1 });
+    const hit = await ask('cached');
+    assert.equal(hit.headers.get('x-jev-cache'), 'hit');
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 1 }, 'cache hit leaves the counter unchanged');
+    assert.equal((await ask('local-only', { 'x-jev-mode': 'laya-only' })).status, 503);
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 1 }, 'local-only 503 leaves the counter unchanged');
+    behavior = 'caller';
+    assert.equal((await ask('caller')).status, 400);
+    assert.deepEqual(await health(), { ok: true, cloud_fails: 1 }, 'caller errors leave the counter unchanged');
   });
 });
 
 // A tailnet bind may reach the cloud only on explicit opt-in: without it a
-// leaked tailnet URL could spend money, and with laya-only alone a triage
-// request (costly_mistake is cloud-only) is refused whole — fix 10321.
+// leaked tailnet URL could spend money.
 describe('tailnetBindAllowed', () => {
-  test('no resolved peers -> refuse, whatever the mode', () => {
-    assert.equal(tailnetBindAllowed({ allowCount: 0, mode: 'laya-only', cloudOptIn: '1' }), false);
+  test('no resolved peers -> refuse, even with cloud opt-in', () => {
+    assert.equal(tailnetBindAllowed({ allowCount: 0, cloudOptIn: '1' }), false);
   });
-  test('laya-only with peers -> allowed', () => {
-    assert.equal(tailnetBindAllowed({ allowCount: 1, mode: 'laya-only' }), true);
-  });
-  test('cascade (cloud) needs JEV_CASCADE_TAILNET_CLOUD=1', () => {
-    assert.equal(tailnetBindAllowed({ allowCount: 1, mode: undefined }), false);
-    assert.equal(tailnetBindAllowed({ allowCount: 1, mode: undefined, cloudOptIn: 'true' }), false);
-    assert.equal(tailnetBindAllowed({ allowCount: 1, mode: undefined, cloudOptIn: '1' }), true);
+  test('peers are not enough: cloud needs JEV_CASCADE_TAILNET_CLOUD=1', () => {
+    assert.equal(tailnetBindAllowed({ allowCount: 1 }), false);
+    assert.equal(tailnetBindAllowed({ allowCount: 1, cloudOptIn: 'true' }), false);
+    assert.equal(tailnetBindAllowed({ allowCount: 1, cloudOptIn: '1' }), true);
   });
 });

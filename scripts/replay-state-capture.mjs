@@ -25,9 +25,10 @@ import { atomicClaims, decisive } from '../plugin/lib/claims.js';
 import { DEFAULT_CONFIG } from '../plugin/lib/judge.js';
 import { runConfig } from '../plugin/lib/gate.js';
 import { composeEvidence, blockDecision } from '../plugin/hooks/gate.js';
-import { USD_PER_TOKEN } from './backtest-teacher.mjs';
 
 const HOME = homedir();
+// 10-09 OpenRouter 後台實測：689 次、2.89M token、0.12 USD → 每 token 約 4.15e-8 USD。
+const USD_PER_TOKEN = 0.12 / 2.89e6;
 
 /** transcript 前 n 位元組的完整行（最後半行丟掉）。 */
 export function linesUpTo(path, n) {

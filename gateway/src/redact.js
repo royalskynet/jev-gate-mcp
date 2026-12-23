@@ -52,7 +52,7 @@ const CLAUDE_API_KEYS = /^(session|through)$/i;
 // --- shared URL predicate -----------------------------------------------------
 //
 // Sensitive = the URL carries, or is, a credential:
-//   - userinfo: https://user:pass@host/…
+//   - userinfo: https://<user>:<pass>@<host>/…
 //   - auth / signature / token query parameters (?token=, ?X-Amz-Signature=, …)
 //   - a token in the fragment (#access_token=…)
 //   - handshake URLs (ws/wss): the bootstrap payload that started all this

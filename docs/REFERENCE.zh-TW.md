@@ -17,50 +17,36 @@
 gateway 有自己的 [README](../gateway/README.md)，glue 看
 [`docs/agent-glue.md`](agent-glue.md)。
 
-<a id="laya-routing"></a>
+<a id="cloud-routing"></a>
 
-## LAYA＋Jev：有限範圍的本機分類試行
+## 雲端 cascade 路由
 
-設定 `JEV_PROVIDER=laya` 後，**Decision Gateway** 只把核准的簡短固定選項分類
-交給現有 LAYA 模型，其餘判斷交給 Jev。這不會把獨立的 prune／壓縮 hook 改成本機 LAYA。
-若要嚴格禁止雲端 fallback，改設 `JEV_PROVIDER=laya-only`；此模式下 Laya 不能回答就報錯，
-不會改用 Jev，也不需要有雲端 credential。
+本專案不再包含本機推論模型。所有判斷都使用雲端 provider；送出去之前，
+`withRedaction` 先遮罩秘密值，`withPiiScrub` 再經本機脫敏閘道處理 state。
+脫敏閘道失敗時請求會失敗，不會把原文送進雲端。
 
-| 請求 | 分工 |
-|---|---|
-| 完整符合 `TASK_KIND`／`MESSAGE_TOPIC` 題型、最多 320 字元的合格獨立短文 | 先由 LAYA 分類 |
-| 本機錯誤、格式不合法、`no_match`，或任務類型為 `general` | Jev 接手 |
-| 其他題型、明確指定模型、長文／額外上下文、難度、風險、驗證、審查、關聯度及所有 policy | Jev |
+cascade daemon（`gateway/src/cascade-server.js`）的雲端順序是：
 
-固定題型從 [`classification-profiles.js`](../gateway/src/classification-profiles.js) 匯入。
-比對完整題型，不能只改題目名稱就走本機。明顯否定、多步驟或依賴前文的語句會排除，
-但規則不能辨識所有模糊情況。混合批次只把合格分類題送給 LAYA；其餘題目與本機
-fallback 合併一次 Jev 請求，本機成功的題目不重問。
+1. Zen Jev 免費層。
+2. OpenRouter 帳號 1。
+3. OpenRouter 帳號 2。
+4. 免費池。
 
-設定範例見 [`.env.example`](../.env.example)：使用 `JEV_PROVIDER=laya`，
-`JEV_LAYA_MODEL_DIR` 指向**已下載**的模型，`JEV_API_KEY_FILE` 指向 Jev 金鑰檔。
-檔名包含 `TYPESAFE` 時使用 TypeSafe 原生接口，否則分流使用 OpenRouter。
-`JEV_MODEL` 設定雲端模型。沒有雲端金鑰時，需 Jev 的工作會報錯，不會擴大本機用途。
-程式不自動下載權重。現有 INT8 模型磁碟約 540 MB，先前量到載入峰值約 1.2–1.9 GB RSS，
-仍有記憶體成本。首次使用才載入，`JEV_LAYA_IDLE_MS` 控制閒置卸載，預設十分鐘。
+daemon 也提供共用答案快取與 `/health`。本機 HTTP 入口不代表本機推論；
+它只是減少重複呼叫、统一治理雲端流量。
 
-**費用：**純分類且本機成功時，可省下一次 Jev 呼叫。混合題仍需 Jev，本機失敗也可能
-由 Jev 接手。尚未量到整體淨節省；不為蒐集教師答案額外呼叫雲端。
+`JEV_PROVIDER` 支援 `zen`、`typesafe`、`openrouter` 與測試用 `fake`。
+其他值（包含舊的 `laya`／`laya-only`）會在啟動或建立 gateway 時明確報錯，
+不會默默改走別的 provider。
 
-**資料：**本機分類嘗試預設寫入私有 `~/.jevgate/routing-samples.jsonl`，權限 `0600`，
-包含輸入文字。設 `JEV_ROUTING_LOG=off` 可停用。檔案不應提交 Git，使用前需人工
-檢查與去識別。Jev fallback 答案只是教師參考，`label` 固定為 `null`，
-`training_eligible` 為 `false`。**目前不自動評分、不自動訓練**；後續需人工正解、
-去重、獨立訓練／測試集。尚未逐筆記錄 bundle 指紋，換模型、tokenizer 或 runtime
-前要封存資料並記錄版本，不能混用後宣稱正確率。
+帶 `x-jev-mode: laya-only` 的請求不再路由到任何模型，cascade daemon 會直接回
+503，錯誤型別是 `LOCAL_ONLY_UNAVAILABLE`，而且不會讀寫答案快取。設了
+`JEV_CASCADE_CLOUD_CALLERS` 時，不在名單中的遠端呼叫端也得到同樣的 503。
+格式錯誤的請求仍先回 422。
 
-**驗證與限制：**離線測試 273 通過、2 跳過，build 與 gateway acceptance 通過。
-8 題合成中文題答對 7 題（任務類型 4/4、主題 3/4），不是通用準確率。
-不可信的 `rl_agent` 原始 action logits 已移除，不轉成看似有效的機率。
-policy 維持既有 advisory／shadow 設定。更新 checkout 後必須重啟 MCP；獨立安裝的
-plugin cache 需另外更新。本次未驗證真實雲端與重啟後流量。
-語意品質後續追蹤見 [Issue #10](https://github.com/royalskynet/jev-gate-mcp/issues/10)，
-完整離線命令及證據見 [DEV LOG §25](DEVLOG.md)。
+非 loopback 的 tailnet bind 維持 fail-closed：必須從 `JEV_CASCADE_ALLOW_NODES`
+解析到允許的來源 IP，並明確設定 `JEV_CASCADE_TAILNET_CLOUD=1`。缺少任一條件時
+daemon 拒絕綁定；這個把關不能因移除本機模型而放寬。
 
 ## Prune plugin
 

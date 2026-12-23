@@ -1,6 +1,5 @@
 // 12-07: the cascade daemon crash-looped ~47h and every hook failed open, so nothing
-// showed it. The watcher must push once on a sustained failure, once on recovery,
-// and once when the Laya whitelist goes stale.
+// showed it. The watcher must push once on a sustained failure and once on recovery.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +16,6 @@ function home() {
   mkdirSync(brief, { recursive: true });
   writeFileSync(join(brief, 'notify'), `#!/bin/sh\ncat >> ${h}/pushed\n`, { mode: 0o755 });
   writeFileSync(join(h, 'health-up'), '{"ok":true}');
-  writeFileSync(join(h, '.jevgate', 'laya-whitelist.json'), '{}'); // fresh by default
   return h;
 }
 const run = (h, up, extra = {}) => spawnSync('bash', [watch], {
@@ -53,18 +51,6 @@ test('recovery pushes once after a down alert and not otherwise', () => {
   assert.equal(lines(h), 2, 'down + recovery only');
 });
 
-test('a stale whitelist pushes once, a fresh one never does', () => {
-  const h = home();
-  run(h, true);
-  assert.equal(pushed(h), '');
-  const old = new Date(Date.now() - 5 * 86400_000);
-  utimesSync(join(h, '.jevgate', 'laya-whitelist.json'), old, old);
-  run(h, true);
-  assert.match(pushed(h), /laya-whitelist\.json 超過 3 天/);
-  run(h, true);
-  assert.equal(lines(h), 1);
-});
-
 // 12-08: cloud calls scrub PII through :4102 first and fail closed. The scrub service died
 // when a cleanup deleted its source dir; cascade /health stayed green while every cloud call 502'd.
 test('a dead scrub gate pushes once after 2 misses and once on recovery', () => {
@@ -80,8 +66,7 @@ test('a dead scrub gate pushes once after 2 misses and once on recovery', () => 
   assert.match(pushed(h), /脫敏閘道.*恢復/);
 });
 
-// 12-08: launchd kept spawning jobs whose script or venv was deleted (pii-gateway exit 127,
-// laya-nightly missing train-venv) and nothing complained.
+// 12-08: launchd kept spawning jobs whose script or venv was deleted and nothing complained.
 test('a watched launchd job pointing at a missing path pushes once, naming the path', () => {
   const h = home();
   const dir = join(h, 'LaunchAgents');
@@ -99,4 +84,40 @@ test('a watched launchd job pointing at a missing path pushes once, naming the p
   mkdirSync(join(h, 'gone')); writeFileSync(join(h, 'gone', 'ensure.sh'), '');
   run(h, true);
   assert.match(pushed(h), /launchd.*恢復/);
+});
+
+test('cloud_fails at the threshold pushes once, intermediate values keep state, zero recovers once', () => {
+  const h = home();
+  const health = join(h, 'health-cloud');
+  const env = { CASCADE_WATCH_URL: `file://${health}`, CASCADE_WATCH_CLOUD_FAILS: '5' };
+  writeFileSync(health, '{"ok":true,"cloud_fails":5}');
+  run(h, true, env);
+  assert.match(pushed(h), /雲端裁決連續 5 次/);
+  assert.match(pushed(h), /cascade\.err\.log/);
+  run(h, true, env);
+  assert.equal(lines(h), 1, 'same cloud outage does not repeat');
+
+  writeFileSync(health, '{"ok":true,"cloud_fails":2}');
+  run(h, true, env);
+  assert.equal(lines(h), 1, 'an intermediate count neither alerts nor recovers');
+  assert.equal(readFileSync(join(h, '.jevgate', 'cascade-watch.cloud'), 'utf8').trim(), 'down');
+
+  writeFileSync(health, '{"ok":true,"cloud_fails":0}');
+  run(h, true, env);
+  assert.match(pushed(h), /雲端裁決恢復/);
+  run(h, true, env);
+  assert.equal(lines(h), 2, 'down + recovery only');
+});
+
+test('a missing daemon response does not change the cloud alert state, and the log carries cloud_fails', () => {
+  const h = home();
+  const health = join(h, 'health-cloud');
+  const env = { CASCADE_WATCH_URL: `file://${health}`, CASCADE_WATCH_CLOUD_FAILS: '5' };
+  writeFileSync(health, '{"ok":true,"cloud_fails":6}');
+  const first = run(h, true, env);
+  assert.match(first.stdout.toString(), /cloud_fails=6/);
+  assert.equal(readFileSync(join(h, '.jevgate', 'cascade-watch.cloud'), 'utf8').trim(), 'down');
+
+  run(h, false);
+  assert.equal(readFileSync(join(h, '.jevgate', 'cascade-watch.cloud'), 'utf8').trim(), 'down', 'no health response means no cloud state transition');
 });

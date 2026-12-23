@@ -4,23 +4,22 @@
 // issue asks ("does noul separate true from false?"), which calibration alone
 // cannot fix. Accuracy@0.5 is printed too but is threshold-dependent.
 //
-//   node gateway/scripts/noul-eval.mjs [set.jsonl] [--providers laya,zen] [--limit N] [--concurrency N] [--out report.json]
+//   node gateway/scripts/noul-eval.mjs [set.jsonl] [--providers zen] [--limit N] [--concurrency N] [--out report.json]
 //
 // Default set: gateway/fixtures/truth-claims-v1.jsonl (build-truth-set.mjs).
-// zen reads ~/.creds/kv/OPENCODE_ZEN_API_KEY.txt; laya loads the local bundle.
+// zen reads ~/.creds/kv/OPENCODE_ZEN_API_KEY.txt.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { makeZenAdapter } from '../src/adapters.js';
-import { makeLayaAdapter } from '../src/laya-adapter.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
 const flag = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
 const setPath = args[0] && !args[0].startsWith('--') ? args[0] : join(ROOT, 'gateway/fixtures/truth-claims-v1.jsonl');
-const providers = flag('--providers', 'laya,zen').split(',');
+const providers = flag('--providers', 'zen').split(',');
 const limit = Number(flag('--limit', Infinity));
 const out = flag('--out', null);
 const concurrency = Number(flag('--concurrency', 1));
@@ -39,7 +38,6 @@ export function auroc(rows) {
 }
 
 function makeAdapter(name) {
-  if (name === 'laya') return makeLayaAdapter();
   if (name === 'zen') {
     const apiKey = readFileSync(join(homedir(), '.creds/kv/OPENCODE_ZEN_API_KEY.txt'), 'utf8').trim();
     return makeZenAdapter({ apiKey, onStatus: () => {} });
@@ -74,9 +72,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const adapter = makeAdapter(name);
     const t = Date.now();
     // ponytail: serial by default — 4-way on the Zen free tier tripped its
-    // throttle after ~220 calls (every later request timed out); laya is one
-    // local session anyway.
-    const rows = await pool(set, name === 'laya' ? 1 : concurrency, async (c) => {
+    // throttle after ~220 calls (every later request timed out).
+    const rows = await pool(set, concurrency, async (c) => {
       try {
         const r = await adapter({ claim: c.claim }, QUESTIONS);
         return { id: c.id, source: c.source, label: c.label, score: r?.answers?.q1?.noul };

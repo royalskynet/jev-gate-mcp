@@ -17,7 +17,7 @@ import { usageRecord, tokensOf, modelOf } from '../claude/usage-line.mjs';
 // it spawns. `npm test` turns the ledgers off through env, but a bare
 // `node --test` did not: a test that forgot to inject a sink wrote the live
 // files under real caller names (cascade:compact), which no filter can tell
-// apart (fix 10668). Same guard as routing-corpus.js / teacher-corpus.js; an
+// apart (fix 10668); an
 // explicit env path still wins, so tests that redirect to a tmp file keep it.
 const underTest = (env) => Boolean(env.NODE_TEST_CONTEXT);
 
@@ -32,37 +32,6 @@ export function logUsage(rec, file = usageFile()) {
     if (!file || file === 'off') return false;
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     appendFileSync(file, JSON.stringify(usageRecord(rec)) + '\n', { mode: 0o600 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Handoff ledger under `~/.jevgate/` (override: JEV_HANDOFF_LOG, `off` disables). */
-export function handoffFile(env = process.env) {
-  return env.JEV_HANDOFF_LOG ?? (underTest(env) ? 'off' : join(homedir(), '.jevgate', 'laya-handoff.jsonl'));
-}
-
-/**
- * One line per request that went through the local-model router (full build
- * only): how many questions the local model kept and why the rest went to Jev.
- * usage.jsonl cannot answer "what share did the local model take over" — on the
- * gateway path it only sees outbound fetches, so a request answered entirely
- * locally leaves no trace there. Counts only, never content.
- * Never throws; returns whether it wrote.
- */
-export function logHandoff(rec, file = handoffFile()) {
-  const n = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
-  try {
-    if (!file || file === 'off') return false;
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    appendFileSync(file, JSON.stringify({
-      ts: new Date().toISOString(),
-      caller: String(rec.caller ?? 'unknown').slice(0, 80),
-      q_total: n(rec.q_total), q_local: n(rec.q_local), q_cloud: n(rec.q_cloud),
-      by_state_filter: n(rec.by_state_filter), by_low_conf: n(rec.by_low_conf),
-      by_invalid: n(rec.by_invalid), by_no_match: n(rec.by_no_match),
-    }) + '\n', { mode: 0o600 });
     return true;
   } catch {
     return false;

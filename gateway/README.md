@@ -15,10 +15,8 @@ is **Node 22 or 24**.
 
 ## Layout
 
-For `JEV_PROVIDER=laya`, see the [English routing and data guide](../docs/REFERENCE.en.md#laya-routing)
-or [繁中分工與資料說明](../docs/REFERENCE.zh-TW.md).
-Only approved short classifications can run locally; all policies and other
-judgments use Jev. This is a limited pilot, not a model-accuracy certification.
+All providers are cloud adapters. See the [English cloud-routing guide](../docs/REFERENCE.en.md#cloud-routing)
+or [繁中雲端路由說明](../docs/REFERENCE.zh-TW.md#cloud-routing).
 
 | path | role |
 |---|---|
@@ -26,9 +24,7 @@ judgments use Jev. This is a limited pilot, not a model-accuracy certification.
 | `src/schema.js` | Zod v4 input + output schemas (advertised as `outputSchema`) |
 | `src/gateway.js` | Gateway Core: validation, answer checking, Gate composition, fail-safe |
 | `src/registry.js` | immutable, versioned Decision Policy registry |
-| `src/adapters.js` | TypeSafe / OpenRouter adapters via `jevwire`, local LAYA adapter, deterministic fakes |
-| `src/laya-routing.js` | approved local classifications, per-question Jev routing and fallback |
-| `src/routing-corpus.js` | private unlabelled local-classification samples; no automatic training |
+| `src/adapters.js` | TypeSafe / OpenRouter / Zen / free-pool adapters and deterministic fakes |
 | `src/server.js` | v2 `McpServer` tool surface (`outputSchema` + `structuredContent`) |
 | `src/config.js` | deployment wiring and provider/keys |
 | `src/stdio.js` | v2 `serveStdio(factory)` entry (the only transport) |

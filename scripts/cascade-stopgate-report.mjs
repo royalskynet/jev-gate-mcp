@@ -26,7 +26,8 @@ function tier(model) {
   if (!model) return 'error';
   if (model.startsWith('typesafe/')) return 'openrouter';
   if (model.includes('jev-1.13')) return 'zen';
-  return 'laya';
+  if (model.startsWith('freepool/')) return 'freepool';
+  return 'other';
 }
 
 const pct = (xs, p) => xs.length ? xs.sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))] : 0;

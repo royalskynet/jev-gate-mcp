@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the noul evaluation set (issue #10, laya noul) from the public
+// Builds the noul evaluation set (issue #10) from the public
 // true/false statement CSVs of Marks & Tegmark, "Geometry of Truth"
 // (https://github.com/saprmarks/geometry-of-truth). Upstream licenses:
 // cities derives from GeoNames (CC BY 4.0); counterfact derives from ROME

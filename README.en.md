@@ -2,7 +2,7 @@
 
 [繁體中文](README.md) · **English**
 
-**Help your AI assistant read less noise and handle simple classifications locally.**
+**Help your AI assistant read less noise with governed cloud judgment.**
 
 Coding assistants often receive long logs, search results, and tool output.
 Jev Gate judges which parts matter to the current task, so less unrelated text
@@ -21,6 +21,7 @@ For example, a tool might return hundreds of repeated messages while you are
 looking for one error. Jev Gate aims to retain the useful clues and reduce the
 repetition. It can make mistakes, so its judgments cannot authorize actions.
 
+This project no longer uses a local model; every judgment is redacted and then sent through the cloud cascade.
 
 ## How is a long conversation compacted?
 
@@ -31,33 +32,30 @@ In Claude Code, compaction fires automatically at 60% of the context window or 2
 
 This "drop tool records first, summarise late" hybrid follows the JetBrains Research paper [The Complexity Trap](https://arxiv.org/abs/2508.21433) (arXiv 2508.21433). It found that dropping old tool output alone matches LLM summarization at half the cost, and a hybrid cuts cost a further 7% against dropping alone and 11% against summarization alone. Thresholds and measurements are in [ADR 0004](docs/adr/0004-jev-then-builtin-reset.md).
 
-## How do LAYA and JEV work together?
+## How does the JEV cascade route requests?
 
-LAYA is a small model running on your computer. JEV is a cloud judgment service.
-With `JEV_PROVIDER=laya`, they share the work:
+Every judgment request follows the same cloud path:
 
-| Work | Provider |
-|---|---|
-| Short classifications that match approved schemas, such as task type or message topic | LAYA first |
-| Difficulty, risk, completion checks, and other judgments | JEV |
-| Local errors, invalid answers, or no matching classification | JEV takes over |
+1. Secret redaction and PII scrubbing.
+2. Zen Jev free tier.
+3. OpenRouter account 1.
+4. OpenRouter account 2.
+5. The free pool.
 
-**LAYA is a limited pilot.** It can still misclassify a topic. Log pruning and
-conversation compaction continue to use JEV.
-
-A successful local-only classification avoids a cloud request. Mixed tasks can
-still need JEV; overall savings have not yet been measured.
+The local cascade daemon is only a shared HTTP entry point and cache; it does
+not run inference locally. Legacy `x-jev-mode: laya-only` requests are not
+routed to any model and receive 503 `LOCAL_ONLY_UNAVAILABLE`. Remote callers
+outside the cloud-caller allowlist receive the same response.
 
 ## Before you start
 
-- **Cost:** local classification has no cloud fee, but JEV calls may cost money. This is not an entirely free mode.
-- **Hardware:** the current local model takes about 540 MB on disk. Loading it has used about 1.2–1.9 GB of memory in measurements.
-- **Data:** local classification text and answers are saved by default for later human review. There is no automatic training. Set `JEV_ROUTING_LOG=off` to stop collection.
+- **Cost:** OpenRouter calls may cost money when the Zen free tier is unavailable. This is not an entirely free mode.
+- **Privacy:** state is redacted and PII-scrubbed before it leaves for a cloud provider; a scrub failure never sends the original text.
+- **Availability:** when every cloud layer fails, each caller follows its own fail-open or fallback design. No local model takes over.
 
 ## Get started
 
-You need Node.js 22 or 24 and a configured JEV credential. To use LAYA, you also
-need a local model bundle. The application does not download weights for you.
+You need Node.js 22 or 24 and a configured JEV credential.
 
 ```sh
 git clone https://github.com/royalskynet/jev-gate-mcp.git
@@ -71,8 +69,7 @@ Then connect your assistant:
 - **Codex:** follow the [Codex setup](gateway/README.md#codex). Host capabilities differ from Claude Code.
 - **Already installed:** update the checkout or plugin your host actually uses, then restart its MCP process or session. MCP is the bridge that lets the assistant access these tools.
 
-See [routing and configuration](docs/REFERENCE.en.md#laya-routing)
-for LAYA settings and data collection details.
+See [routing and configuration](docs/REFERENCE.en.md#cloud-routing) for cloud routing and advanced settings.
 
 ## More information
 
@@ -84,4 +81,3 @@ for LAYA settings and data collection details.
 | Test results and implementation history | [Development log, Traditional Chinese](docs/DEVLOG.md) |
 | Bug reports and progress | [GitHub Issues](https://github.com/royalskynet/jev-gate-mcp/issues) |
 
-The remaining local-model quality limitations are tracked in [Issue #10](https://github.com/royalskynet/jev-gate-mcp/issues/10).
