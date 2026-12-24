@@ -79,5 +79,11 @@ export function zenCooling(statusText, now) {
 export function followsZen() {
   return (!ENV.JEV_ENDPOINT || ENV.JEV_ENDPOINT === ZEN_PRIMARY.endpoint)
     && (!ENV.JEV_MODEL || ENV.JEV_MODEL === ZEN_PRIMARY.model)
-    && (!ENV.JEV_API_KEY_FILE || ENV.JEV_API_KEY_FILE.endsWith(`/${ZEN_PRIMARY.keyName}`));
+    // A Windows path (`C:\...\kv\KEY.txt`, `\\host\...`) is still the Zen key. Elsewhere '\' is
+    // a legal filename character, so only a path that looks like Windows is normalised.
+    && (!ENV.JEV_API_KEY_FILE || keyFilePosix(ENV.JEV_API_KEY_FILE).endsWith(`/${ZEN_PRIMARY.keyName}`));
+}
+
+function keyFilePosix(file) {
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(file) ? file.replace(/\\/g, '/') : file;
 }

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { liveRecords } from './transcript.js';
 
 /**
@@ -59,7 +59,7 @@ export function touchedPathsFromLines(lines, max = 25) {
       const p = part.input?.file_path ?? part.input?.notebook_path;
       // A relative path has no answerable location from here: the hook's cwd is
       // not the turn's cwd, so resolving it would invent a different file.
-      if (typeof p !== 'string' || !p.startsWith('/') || seen.has(p)) continue;
+      if (typeof p !== 'string' || !isAbsolute(p) || seen.has(p)) continue; // isAbsolute: 'C:\…' on Windows
       seen.add(p);
       paths.push(p);
     }
@@ -164,7 +164,11 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
 
     out.push(`repo ${root} @ ${head}`);
     for (const { abs, canonical } of ps) {
-      const rel = canonical.startsWith(`${root}/`) ? canonical.slice(root.length + 1) : canonical;
+      // git prints the toplevel with '/', realpath gives '\' on Windows: compare in one form.
+      const posix = sep === '\\' ? canonical.replace(/\\/g, '/') : canonical;
+      // A worktree at a drive or filesystem root (`D:/`, `/`) already ends in '/'.
+      const base = root.endsWith('/') ? root : `${root}/`;
+      const rel = posix.startsWith(base) ? posix.slice(base.length) : canonical;
       const code = codes.get(rel);
       const gone = !existsSync(abs);
       const bits = [];

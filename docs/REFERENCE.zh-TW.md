@@ -311,7 +311,7 @@ frontmatter 裡的 `description:`——所以 `agent-glue/src/catalog.js` 去讀
 呼叫端照舊只傳 id，route 不必再猜。明確給的 `descriptions` 永遠優先，
 給 `null` 強制用裸標籤，查不到文件的 id 就維持裸的。搜尋路徑：
 `./skills`、`./.claude/skills`、`~/.claude/skills`、`~/.claude/plugins/*/skills`
-——用 `JEV_ROUTE_CATALOG_DIRS`（冒號分隔）覆寫。
+——用 `JEV_ROUTE_CATALOG_DIRS`（冒號分隔；Windows 用分號）覆寫。
 
 撐住整件事的是兩條規則：
 

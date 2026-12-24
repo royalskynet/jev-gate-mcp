@@ -19,7 +19,7 @@
 // caller's undeclared fields were stripped before this point.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 /** Shipped sink: a dir the rest of the stack already writes its ledgers to. */
 export const DEFAULT_CALIBRATION_DIR = join(homedir(), '.openclaw', 'state', 'jev-calibration');
@@ -39,7 +39,9 @@ export function defaultSink(policy) {
 
 /** True when `path` is a shipped per-policy sink rather than a named collection. */
 export function isDefaultSink(path) {
-  return typeof path === 'string' && path.startsWith(`${DEFAULT_CALIBRATION_DIR}/`);
+  // `sep`, not '/': on Windows join() yields backslashes, a literal '/' never
+  // matched, and fake-adapter rows went straight into the live corpus.
+  return typeof path === 'string' && path.startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`);
 }
 
 /** The corpus path in force. `off` is the opt-out; any other value overrides. */

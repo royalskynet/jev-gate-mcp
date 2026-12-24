@@ -35,7 +35,7 @@ test('under node --test the ledger defaults to off; an explicit path still wins;
   const t = { NODE_TEST_CONTEXT: 'child-v8' };
   assert.equal(usageFile(t), 'off');
   assert.equal(usageFile({ ...t, JEV_USAGE_LOG: '/tmp/u.jsonl' }), '/tmp/u.jsonl');
-  assert.match(usageFile({}), /\.jevgate\/usage\.jsonl$/);
+  assert.match(usageFile({}), /\.jevgate[\\/]usage\.jsonl$/);
 });
 
 test('an unwritable ledger answers false instead of throwing', () => {

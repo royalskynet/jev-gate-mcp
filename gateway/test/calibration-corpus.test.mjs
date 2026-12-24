@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { calibrationPath, DEFAULT_CALIBRATION_DIR, defaultSink, recordSample } from '../src/calibration.js';
 import { harnessOnly, parseCalibrateInput, validateCalibrateInput } from '../scripts/calibrate.mjs';
@@ -48,7 +49,7 @@ test('corpus: the sink ships on, and `off` is the only way to stop it', () => {
   // Nothing set: collecting shadow samples is the point of shadow mode, so the
   // sink has to be on without anyone exporting anything.
   assert.equal(calibrationPath({}, 'diff-risk'), defaultSink('diff-risk'));
-  assert.match(defaultSink('diff-risk'), /jev-calibration\/diff-risk\.jsonl$/);
+  assert.match(defaultSink('diff-risk'), /jev-calibration[\\/]diff-risk\.jsonl$/);
   assert.equal(calibrationPath({ JEV_CALIBRATION_LOG: '/x/y.jsonl' }), '/x/y.jsonl');
   assert.equal(calibrationPath({ JEV_CALIBRATION_LOG: 'off' }), null, '`off` opts out');
   // A resolved-to-nothing path must still be a no-op, never a throw.
@@ -57,7 +58,7 @@ test('corpus: the sink ships on, and `off` is the only way to stop it', () => {
 });
 
 test('corpus: an unwritable path degrades to false, never throws', () => {
-  assert.equal(recordSample(sample('review'), '/nonexistent-dir-jev/corpus.jsonl'), false);
+  assert.equal(recordSample(sample('review'), join(fileURLToPath(import.meta.url), 'corpus.jsonl')), false);
 });
 
 test('corpus: captured lines parse and validate as calibrate.mjs input', () => {
@@ -150,7 +151,7 @@ test('corpus: a replay echo never enters the live sink', () => {
 test('corpus: each policy gets its own default file, so provenance can agree', () => {
   assert.notEqual(defaultSink('diff-risk'), defaultSink('completion-claims'));
   for (const p of ['diff-risk', 'completion-claims']) {
-    assert.ok(defaultSink(p).startsWith(`${DEFAULT_CALIBRATION_DIR}/`), p);
+    assert.ok(defaultSink(p).startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`), p);
   }
   // A policy id is registry data, not user input, but it still becomes a
   // filename: no traversal out of the sink dir.

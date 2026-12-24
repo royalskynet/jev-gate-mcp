@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { describeSkillDoc, describeCandidates, catalogDirs, resetCatalog } from '../../agent-glue/src/catalog.js';
 
 async function skillTree() {
@@ -51,9 +51,9 @@ test('catalog: nothing found and nothing asked both answer null', async () => {
 });
 
 test('catalog: the search path is overridable and defaults to the skill dirs', () => {
-  assert.deepEqual(catalogDirs({ JEV_ROUTE_CATALOG_DIRS: '/a:/b' }), ['/a', '/b']);
+  assert.deepEqual(catalogDirs({ JEV_ROUTE_CATALOG_DIRS: ['/a', '/b'].join(delimiter) }), ['/a', '/b']);
   const dirs = catalogDirs({}, '/home/u', '/repo');
-  assert.ok(dirs.includes('/repo/skills'));
-  assert.ok(dirs.includes('/home/u/.claude/skills'));
-  assert.ok(dirs.includes('/home/u/.claude/plugins'));
+  assert.ok(dirs.includes(join('/repo', 'skills')));
+  assert.ok(dirs.includes(join('/home/u', '.claude', 'skills')));
+  assert.ok(dirs.includes(join('/home/u', '.claude', 'plugins')));
 });
