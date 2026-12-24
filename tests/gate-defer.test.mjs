@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deferStop, blockDecision } from '../plugin/hooks/gate.js';
+import { deferStop, blockDecision, remindOnly } from '../plugin/hooks/gate.js';
 
 // 10-22: a Stop verdict is parked for the next turn, never answered at Stop.
 // Both shapes blockDecision produces must land in the sidecar verbatim.
@@ -23,4 +23,10 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
+// What reaches the hook answer is advice, never a block.
+const hard = blockDecision({ verdict: 'contradicted', gate: 'auto' });
+const said = remindOnly(hard);
+assert.equal(said.decision, undefined);
+assert.equal(said.hookSpecificOutput.additionalContext, hard.reason);
+assert.equal(remindOnly(undefined), undefined);
 console.log('ok: Stop verdicts defer to a per-session sidecar; no session id keeps the old answer');

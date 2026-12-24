@@ -67,10 +67,10 @@ export async function handleStop(payload, c = cfg) {
       return undefined;
     }
   } else if (payload?.stop_hook_active) return undefined;
-  const out = await judgeStop(payload, c);
+  const out = remindOnly(await judgeStop(payload, c));
   // 10-22: a block or an additionalContext at Stop both add a round the user
   // sees. Park the note instead; ~/.claude/hooks/deferred-notes.sh hands it to
-  // the model on the next UserPromptSubmit. `deferStop: false` restores blocking.
+  // the model on the next UserPromptSubmit. `deferStop: false` answers at Stop instead.
   if (out && c.deferStop !== false && deferStop(out, payload?.session_id)) return undefined;
   if (out && mark) {
     try {
@@ -79,6 +79,14 @@ export async function handleStop(payload, c = cfg) {
     } catch { /* fail open: worst case one more judged round */ }
   }
   return out;
+}
+
+/**
+ * 12-25, owner: this gate advises, it never blocks. The verdict keeps its
+ * `block` shape up to here because keepToolsOnlyBlock and the ledger read it.
+ */
+export function remindOnly(out) {
+  return out?.decision === 'block' ? feedback(out.reason) : out;
 }
 
 /**
