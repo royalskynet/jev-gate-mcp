@@ -166,7 +166,9 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
     for (const { abs, canonical } of ps) {
       // git prints the toplevel with '/', realpath gives '\' on Windows: compare in one form.
       const posix = sep === '\\' ? canonical.replace(/\\/g, '/') : canonical;
-      const rel = posix.startsWith(`${root}/`) ? posix.slice(root.length + 1) : canonical;
+      // A worktree at a drive or filesystem root (`D:/`, `/`) already ends in '/'.
+      const base = root.endsWith('/') ? root : `${root}/`;
+      const rel = posix.startsWith(base) ? posix.slice(base.length) : canonical;
       const code = codes.get(rel);
       const gone = !existsSync(abs);
       const bits = [];
