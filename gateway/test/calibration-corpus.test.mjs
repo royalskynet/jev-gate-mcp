@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { calibrationPath, DEFAULT_CALIBRATION_DIR, defaultSink, recordSample } from '../src/calibration.js';
+import { calibrationPath, DEFAULT_CALIBRATION_DIR, defaultSink, isDefaultSink, recordSample } from '../src/calibration.js';
 import { harnessOnly, parseCalibrateInput, validateCalibrateInput } from '../scripts/calibrate.mjs';
 import { FakeMode, makeFakeAdapter } from '../src/adapters.js';
 import { JevGateway } from '../src/gateway.js';
@@ -148,6 +148,13 @@ test('corpus: a replay echo never enters the live sink', () => {
 // calibrate.mjs asserts per-record provenance AGREES across a JSONL file, and
 // `policy` is one of those fields. One shared sink for five policies is
 // therefore unscoreable however much real traffic it holds.
+test('corpus: a default sink is recognised whichever separator precedes the file name', () => {
+  // Windows opens `...\\jev-calibration/x.jsonl` as the same file; the guard must agree.
+  assert.equal(isDefaultSink(`${DEFAULT_CALIBRATION_DIR}/completion-claims.jsonl`), true);
+  assert.equal(isDefaultSink(join(DEFAULT_CALIBRATION_DIR, 'completion-claims.jsonl')), true);
+  assert.equal(isDefaultSink(join(tmpdir(), 'elsewhere.jsonl')), false);
+});
+
 test('corpus: each policy gets its own default file, so provenance can agree', () => {
   assert.notEqual(defaultSink('diff-risk'), defaultSink('completion-claims'));
   for (const p of ['diff-risk', 'completion-claims']) {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { liveRecords } from './transcript.js';
 
@@ -134,7 +134,18 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
     } catch {
       root = null;
     }
-    const entry = { abs: p, canonical: join(realDir, basename(p)) };
+    // Windows is case-insensitive: an edit to `readme.md` is the tracked `README.md`, and git
+    // answers in its own spelling. Take the on-disk name; a symlink keeps the name it was given.
+    let name = basename(p);
+    if (sep === '\\') {
+      try {
+        const full = join(realDir, name);
+        if (!lstatSync(full).isSymbolicLink()) name = basename(realpathSync.native(full));
+      } catch {
+        // Not on disk: the literal name is all there is.
+      }
+    }
+    const entry = { abs: p, canonical: join(realDir, name) };
     if (!root) {
       orphans.push(entry);
       continue;

@@ -150,3 +150,20 @@ assert.equal(composeEvidence('  ', 'STATE', false), 'STATE', 'state alone is sti
 assert.equal(composeEvidence(undefined, '', false), '', 'nothing to judge stays nothing, so the gate fails open');
 
 console.log('ok: state evidence reads the store, withholds content, and fails open');
+
+{
+  // Windows only: the edit names `readme.md`, git tracks `README.md`. Same file on a
+  // case-insensitive tree, so a committed change must not read as UNCHANGED.
+  if (process.platform === 'win32') {
+    const repo = mkdtempSync(join(tmpdir(), 'jev-case-'));
+    const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] });
+    g('init', '-q'); g('config', 'user.email', 't@example.invalid'); g('config', 'user.name', 't');
+    writeFileSync(join(repo, 'README.md'), 'one\n');
+    g('add', '.'); g('commit', '-qm', 'one');
+    writeFileSync(join(repo, 'README.md'), 'two\n');
+    const { text, stats } = gitState([join(repo, 'readme.md')]);
+    assert.equal(stats.changed, 1, `a differently-cased edit path still finds git's entry: ${text}`);
+    assert.match(text, /uncommitted change/);
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
