@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { touchedPathsFromLines, gitState, stateEvidence } from '../plugin/lib/state.js';
@@ -150,3 +150,26 @@ assert.equal(composeEvidence('  ', 'STATE', false), 'STATE', 'state alone is sti
 assert.equal(composeEvidence(undefined, '', false), '', 'nothing to judge stays nothing, so the gate fails open');
 
 console.log('ok: state evidence reads the store, withholds content, and fails open');
+
+{
+  // Windows only: the edit names `readme.md`, git tracks `README.md`. Same file on a
+  // case-insensitive tree, so a committed change must not read as UNCHANGED.
+  if (process.platform === 'win32') {
+    const repo = mkdtempSync(join(tmpdir(), 'jev-case-'));
+    const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'] });
+    g('init', '-q'); g('config', 'user.email', 't@example.invalid'); g('config', 'user.name', 't');
+    writeFileSync(join(repo, 'README.md'), 'one\n');
+    g('add', '.'); g('commit', '-qm', 'one');
+    writeFileSync(join(repo, 'README.md'), 'two\n');
+    const { text, stats } = gitState([join(repo, 'readme.md')]);
+    assert.equal(stats.changed, 1, `a differently-cased edit path still finds git's entry: ${text}`);
+    assert.match(text, /uncommitted change/);
+    // Committed under git's spelling, then the working file renamed by case only: HEAD still
+    // lists `README.md`, and the edit path that matches it must keep its evidence.
+    g('commit', '-qam', 'two');
+    renameSync(join(repo, 'README.md'), join(repo, 'Readme.md'));
+    const after = gitState([join(repo, 'README.md')]);
+    assert.match(after.text, /present in HEAD commit/, after.text);
+    rmSync(repo, { recursive: true, force: true });
+  }
+}

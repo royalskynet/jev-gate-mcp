@@ -19,7 +19,7 @@
 // caller's undeclared fields were stripped before this point.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, join, normalize, sep } from 'node:path';
 
 /** Shipped sink: a dir the rest of the stack already writes its ledgers to. */
 export const DEFAULT_CALIBRATION_DIR = join(homedir(), '.openclaw', 'state', 'jev-calibration');
@@ -41,7 +41,11 @@ export function defaultSink(policy) {
 export function isDefaultSink(path) {
   // `sep`, not '/': on Windows join() yields backslashes, a literal '/' never
   // matched, and fake-adapter rows went straight into the live corpus.
-  return typeof path === 'string' && path.startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`);
+  // Windows only: an override may mix separators (`C:\\...\\jev-calibration/x.jsonl`) and still
+  // open the same file. POSIX keeps the literal prefix: normalize() folds `..` without
+  // following symlinks, which could let a path that lands in the corpus read as outside it.
+  return typeof path === 'string'
+    && (sep === '\\' ? normalize(path) : path).startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`);
 }
 
 /** The corpus path in force. `off` is the opt-out; any other value overrides. */
