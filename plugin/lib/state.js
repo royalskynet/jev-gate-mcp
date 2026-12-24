@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { liveRecords } from './transcript.js';
 
@@ -134,18 +134,7 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
     } catch {
       root = null;
     }
-    // Windows is case-insensitive: an edit to `readme.md` is the tracked `README.md`, and git
-    // answers in its own spelling. Take the on-disk name; a symlink keeps the name it was given.
-    let name = basename(p);
-    if (sep === '\\') {
-      try {
-        const full = join(realDir, name);
-        if (!lstatSync(full).isSymbolicLink()) name = basename(realpathSync.native(full));
-      } catch {
-        // Not on disk: the literal name is all there is.
-      }
-    }
-    const entry = { abs: p, canonical: join(realDir, name) };
+    const entry = { abs: p, canonical: join(realDir, basename(p)) };
     if (!root) {
       orphans.push(entry);
       continue;
@@ -164,7 +153,9 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
       head = git(['rev-parse', '--short', 'HEAD'], root, timeoutMs).trim();
     } catch { /* an empty repo has no HEAD; the per-path lines still say enough */ }
     try {
-      status = git(['status', '--porcelain=v1', '-uall', '--', ...ps.map((e) => e.canonical)], root, timeoutMs);
+      // Pathspecs are case-sensitive even with core.ignorecase; on Windows ask git to fold them.
+      const spec = (e) => (sep === '\\' ? `:(icase)${e.canonical}` : e.canonical);
+      status = git(['status', '--porcelain=v1', '-uall', '--', ...ps.map(spec)], root, timeoutMs);
     } catch { /* fail open */ }
     try {
       const names = git(['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'], root, timeoutMs);
@@ -172,6 +163,11 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
     } catch { /* fail open */ }
 
     const codes = parseStatus(status);
+    // Windows trees are case-insensitive: `readme.md` is the tracked `README.md`, and git answers
+    // in its own spelling. An exact match wins; the folded one is the fallback, Windows only.
+    const fold = sep === '\\';
+    const codesFolded = new Map(fold ? [...codes].map(([k, v]) => [k.toLowerCase(), v]) : []);
+    const headFolded = new Set(fold ? [...inHead].map((n) => n.toLowerCase()) : []);
 
     out.push(`repo ${root} @ ${head}`);
     for (const { abs, canonical } of ps) {
@@ -179,13 +175,15 @@ export function gitState(paths, { timeoutMs = 2500, maxChars = 2000 } = {}) {
       const posix = sep === '\\' ? canonical.replace(/\\/g, '/') : canonical;
       // A worktree at a drive or filesystem root (`D:/`, `/`) already ends in '/'.
       const base = root.endsWith('/') ? root : `${root}/`;
-      const rel = posix.startsWith(base) ? posix.slice(base.length) : canonical;
-      const code = codes.get(rel);
+      const under = fold ? posix.toLowerCase().startsWith(base.toLowerCase()) : posix.startsWith(base);
+      const rel = under ? posix.slice(base.length) : canonical;
+      const code = codes.get(rel) ?? codesFolded.get(rel.toLowerCase());
+      const committed = inHead.has(rel) || headFolded.has(rel.toLowerCase());
       const gone = !existsSync(abs);
       const bits = [];
       if (gone) bits.push('MISSING on disk');
       if (code) bits.push(`uncommitted change, git status "${code}"`);
-      if (inHead.has(rel)) bits.push('present in HEAD commit');
+      if (committed) bits.push('present in HEAD commit');
       // One bucket each, so the three counters sum to `paths` and a ledger line
       // reads without wondering which paths got counted twice.
       if (gone) stats.missing += 1;

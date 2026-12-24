@@ -41,9 +41,11 @@ export function defaultSink(policy) {
 export function isDefaultSink(path) {
   // `sep`, not '/': on Windows join() yields backslashes, a literal '/' never
   // matched, and fake-adapter rows went straight into the live corpus.
-  // normalize(): an override may mix separators on Windows (`C:\\...\\jev-calibration/x.jsonl`)
-  // and still open the same file.
-  return typeof path === 'string' && normalize(path).startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`);
+  // Windows only: an override may mix separators (`C:\\...\\jev-calibration/x.jsonl`) and still
+  // open the same file. POSIX keeps the literal prefix: normalize() folds `..` without
+  // following symlinks, which could let a path that lands in the corpus read as outside it.
+  return typeof path === 'string'
+    && (sep === '\\' ? normalize(path) : path).startsWith(`${DEFAULT_CALIBRATION_DIR}${sep}`);
 }
 
 /** The corpus path in force. `off` is the opt-out; any other value overrides. */

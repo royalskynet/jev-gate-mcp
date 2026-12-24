@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { touchedPathsFromLines, gitState, stateEvidence } from '../plugin/lib/state.js';
@@ -164,6 +164,12 @@ console.log('ok: state evidence reads the store, withholds content, and fails op
     const { text, stats } = gitState([join(repo, 'readme.md')]);
     assert.equal(stats.changed, 1, `a differently-cased edit path still finds git's entry: ${text}`);
     assert.match(text, /uncommitted change/);
+    // Committed under git's spelling, then the working file renamed by case only: HEAD still
+    // lists `README.md`, and the edit path that matches it must keep its evidence.
+    g('commit', '-qam', 'two');
+    renameSync(join(repo, 'README.md'), join(repo, 'Readme.md'));
+    const after = gitState([join(repo, 'README.md')]);
+    assert.match(after.text, /present in HEAD commit/, after.text);
     rmSync(repo, { recursive: true, force: true });
   }
 }
