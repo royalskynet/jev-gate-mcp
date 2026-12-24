@@ -38,7 +38,9 @@ export function usageRecord({ caller, model, status, input_tokens, output_tokens
 export function hookUsageFile(env, isoTs) {
   if (env.JEV_USAGE_LOG === 'off') return null;
   const shared = env.JEV_USAGE_LOG || `${env.HOME || env.USERPROFILE}/.jevgate/usage.jsonl`;
-  return `${shared.slice(0, shared.lastIndexOf('/'))}/usage-hook-${isoTs.slice(0, 10)}.jsonl`;
+  // Either separator: on Windows JEV_USAGE_LOG is a backslash path and has no `/`.
+  const cut = Math.max(shared.lastIndexOf('/'), shared.lastIndexOf('\\'));
+  return `${shared.slice(0, cut)}${shared[cut] ?? '/'}usage-hook-${isoTs.slice(0, 10)}.jsonl`;
 }
 
 /** `{ input_tokens, output_tokens }` from a System One response body, nulls if absent. */

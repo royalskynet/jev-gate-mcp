@@ -1,13 +1,17 @@
 // 10-18: an 18h IP ban never alerted — the watcher kept rc=2 quiet by design.
 // rc=3 (ban) must push on the flip; a long rc=2 streak must push once.
-import { test } from 'node:test';
+import { test as nodeTest } from 'node:test';
+// POSIX-only: these drive a bash watchdog for launchd hosts through sh stubs, a
+// ':'-separated PATH and file:// URLs. On Windows they are skipped, not ported.
+const test = process.platform === 'win32' ? nodeTest.skip : nodeTest;
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const watch = new URL('../scripts/zen-free-watch.sh', import.meta.url).pathname;
+const watch = fileURLToPath(new URL('../scripts/zen-free-watch.sh', import.meta.url)); // .pathname is '/C:/…' on Windows
 
 function home(status) {
   const h = mkdtempSync(join(tmpdir(), 'zenwatch-'));

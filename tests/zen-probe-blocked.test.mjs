@@ -7,8 +7,9 @@ import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const probe = new URL('../scripts/zen-free-probe.mjs', import.meta.url).pathname;
+const probe = fileURLToPath(new URL('../scripts/zen-free-probe.mjs', import.meta.url)); // .pathname is '/C:/…' on Windows
 
 function run(status) {
   const dir = mkdtempSync(join(tmpdir(), 'zenprobe-'));

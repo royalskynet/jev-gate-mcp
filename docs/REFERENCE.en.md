@@ -363,7 +363,7 @@ already exists — it is the `description:` in a skill's SKILL.md frontmatter �
 passing ids; route stops guessing. Explicit `descriptions` still win, `null`
 forces bare labels, and an id with no doc simply stays bare. Search path:
 `./skills`, `./.claude/skills`, `~/.claude/skills`, `~/.claude/plugins/*/skills`
-— override with `JEV_ROUTE_CATALOG_DIRS` (colon-separated).
+— override with `JEV_ROUTE_CATALOG_DIRS` (colon-separated; semicolon on Windows).
 
 Two rules hold the whole thing up:
 

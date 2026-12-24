@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -28,7 +28,7 @@ function loadedByTheHook(entry = 'hooks/index.js') {
     seen.add(relative);
     const source = code(readFileSync(join(ROOT, relative), 'utf8'));
     for (const m of source.matchAll(/^\s*(?:import|export)\b[^'"]*?\bfrom\s*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
-      walk(join(dirname(relative), m[1]));
+      walk(posix.join(posix.dirname(relative), m[1])); // repo-relative ids stay '/'-separated on Windows too
     }
   };
   walk(entry);

@@ -79,5 +79,6 @@ export function zenCooling(statusText, now) {
 export function followsZen() {
   return (!ENV.JEV_ENDPOINT || ENV.JEV_ENDPOINT === ZEN_PRIMARY.endpoint)
     && (!ENV.JEV_MODEL || ENV.JEV_MODEL === ZEN_PRIMARY.model)
-    && (!ENV.JEV_API_KEY_FILE || ENV.JEV_API_KEY_FILE.endsWith(`/${ZEN_PRIMARY.keyName}`));
+    // Either separator: a Windows path (`C:\...\kv\KEY.txt`) is still the Zen key.
+    && (!ENV.JEV_API_KEY_FILE || ENV.JEV_API_KEY_FILE.replace(/\\/g, '/').endsWith(`/${ZEN_PRIMARY.keyName}`));
 }
